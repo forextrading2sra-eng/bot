@@ -227,8 +227,6 @@ def memory_context(currency: str, exclude_id: str) -> str:
         return "ያለፈ ሚሞሪ ገና የለም።"
     parts = [f"{r['title']}: {r['actual']} (ግምት {r['forecast']})" for r in rows]
     return " | ".join(parts)
-
-
 def build_today() -> str:
     now = datetime.now(EAT)
     s = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -287,3 +285,124 @@ def build_memory(days: int, label: str) -> str:
         out.append(
             f"\n• {r['currency']} — {r['title']}\n"
             f"ያለፈው: {r['previous']} | ግምት: {r['forecast']} | ውጤት: {r['actual']}\n"
+            f"ማብራሪያ: {compare_result(r['title'], r['actual'], r['forecast'], r['currency'])}"
+        )
+    return "\n".join(out)
+
+
+def build_link_all() -> str:
+    since = datetime.now(EAT) - timedelta(days=30)
+    with db() as con:
+        past = con.execute(
+            "SELECT * FROM events WHERE impact = 'High' AND actual <> '' AND event_time >= %s ORDER BY event_time DESC LIMIT 6",
+            (since,),
+        ).fetchall()
+        upcoming = con.execute(
+            "SELECT * FROM events WHERE impact = 'High' AND event_time >= %s ORDER BY event_time ASC LIMIT 3",
+            (datetime.now(EAT),),
+        ).fetchall()
+
+    if not past and not upcoming:
+        return "ሚሞሪ ገና ባዶ ነው። ዜናዎች ሲወጡ ያለፈውን ከአዲሱ ጋር አያይዤ እነግርሃለሁ።"
+
+    out = ["ያለፈው ሚሞሪ + የሚመጣው ዜና:"]
+    for r in past:
+        out.append(
+            f"\n• {r['currency']} — {r['title']} ({theme_label(r['theme'])})\n"
+            f"ውጤት: {r['actual']} | ግምት: {r['forecast']} | ያለፈው: {r['previous']}\n"
+            f"{compare_result(r['title'], r['actual'], r['forecast'], r['currency'])}"
+        )
+    if upcoming:
+        out.append("\nቀጥሎ የሚጠበቅ:")
+        for r in upcoming:
+            out.append(
+                f"🔴 {r['currency']} — {r['title']} ({fmt_time(r['event_time'])}) | ግምት: {r['forecast']}"
+            )
+    return "\n".join(out)
+
+
+def build_guess() -> str:
+    now = datetime.now(EAT)
+    with db() as con:
+        nxt = con.execute(
+            "SELECT * FROM events WHERE event_time >= %s AND impact = 'High' ORDER BY event_time ASC LIMIT 3",
+            (now,),
+        ).fetchall()
+    if not nxt:
+        return "በቅርብ የሚመጣ High-impact ዜና አልተገኘም።"
+    out = ["ግምታዊ (እርግጠኛ አይደለም — የትምህርት መረጃ ብቻ):"]
+    for r in nxt:
+        out.append(
+            f"\n🔴 {r['currency']} — {r['title']} ({fmt_time(r['event_time'])})\n"
+            f"• ከግምት ({r['forecast']}) በላይ ከወጣ → {r['currency']} ሊጠነክር ይችላል።\n"
+            f"• ከግምት ({r['forecast']}) በታች ከወጣ → {r['currency']} ሊዳከም ይችላል።\n"
+            f"• ያለፈ ሚሞሪ: {memory_context(r['currency'], r['id'])}\n"
+            f"• Pairs: {pair_hint(r['currency'])}"
+        )
+    return "\n".join(out)
+
+
+@app.post("/webhook")
+async def webhook(req: Request):
+    data = await req.json()
+    if "message" in data:
+        chat_id = data["message"]["chat"]["id"]
+        with db() as con:
+            con.execute(
+                "INSERT INTO subscribers (chat_id) VALUES (%s) ON CONFLICT DO NOTHING",
+                (chat_id,),
+            )
+        await sync_calendar()
+        await tg_send(chat_id, "ዝግጁ ነኝ። High ዜና ሲወጣ ራሴ እልካለሁ፤ ወይም ቁልፍ ንካ፦")
+        return {"ok": True}
+
+    if "callback_query" in data:
+        cq = data["callback_query"]
+        chat_id = cq["message"]["chat"]["id"]
+        msg_id = cq["message"]["message_id"]
+        action = cq["data"]
+        await sync_calendar()
+
+        if action == "today":
+            txt = build_today()
+        elif action == "week":
+            txt = build_week()
+        elif action == "mem_y":
+            txt = build_memory(1, "ትናንት")
+        elif action == "mem_w":
+            txt = build_memory(7, "ሳምንት")
+        elif action == "link_all":
+            txt = build_link_all()
+        else:
+            txt = build_guess()
+
+        await tg_edit(chat_id, msg_id, txt)
+    return {"ok": True}
+
+
+@app.get("/tick")
+async def tick(secret: str = ""):
+    if secret != CRON_SECRET:
+        raise HTTPException(status_code=403, detail="bad secret")
+    released = await sync_calendar()
+    if not released:
+        return {"sent": 0}
+    with db() as con:
+        subs = [r["chat_id"] for r in con.execute("SELECT chat_id FROM subscribers").fetchall()]
+    for r in released:
+        msg = (
+            f"🚨 High ዜና ወጣ: {r['currency']} — {r['title']}\n"
+            f"ምድብ: {theme_label(r['theme'])}\n"
+            f"ያለፈው: {r['previous']} | ግምት: {r['forecast']} | ውጤት: {r['actual']}\n"
+            f"ትንተና: {compare_result(r['title'], r['actual'], r['forecast'], r['currency'])}\n"
+            f"ያለፈ ሚሞሪ: {memory_context(r['currency'], r['id'])}\n"
+            f"Pairs: {pair_hint(r['currency'])}"
+        )
+        for cid in subs:
+            await tg_send(cid, msg)
+    return {"sent": len(released) * len(subs)}
+
+
+@app.get("/")
+def health():
+    return {"status": "ok"}
