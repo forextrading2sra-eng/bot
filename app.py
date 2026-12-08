@@ -14,9 +14,9 @@ DATABASE_URL = os.environ["DATABASE_URL"]
 CRON_SECRET = os.environ["CRON_SECRET"]
 FEED_URL = os.getenv(
     "FF_FEED_URL",
-      "https://faireconomy.media",
+         "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
 )
-TG_API = f"https://telegram.org{BOT_TOKEN}"
+TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 LAST_SYNC = None
 
 PAIRS = {
