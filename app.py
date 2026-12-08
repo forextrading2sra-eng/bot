@@ -153,13 +153,59 @@ async def tg_edit(chat_id: int, message_id: int, text: str):
         if r.status_code != 200:
             await tg_send(chat_id, text)
 
-async def sync_calendar() -> list[dict]:
-    async with httpx.AsyncClient(timeout=20) as client:
-        r = await client.get(FEED_URL, headers={"User-Agent": "Mozilla/5.0"})
-        r.raise_for_status()
-        items = r.json()
+LAST_SYNC = None
+
+async def sync_calendar(force: bool = False) -> list[dict]:
+    global LAST_SYNC
+    now = datetime.now(EAT)
+    if not force and LAST_SYNC and (now - LAST_SYNC) < timedelta(minutes=10):
+        return []
+
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            r = await client.get(FEED_URL, headers={"User-Agent": "Mozilla/5.0"})
+            if r.status_code == 429:
+                LAST_SYNC = now
+                return []
+            r.raise_for_status()
+            items = r.json()
+        LAST_SYNC = now
+    except Exception:
+        return []
 
     newly_released = []
+    with db() as con:
+        for e in items:
+            impact = e.get("impact", "")
+            if impact not in ("High", "Medium"):
+                continue
+            currency = (e.get("country") or "").upper()
+            title = e.get("title") or ""
+            dt = datetime.fromisoformat(e["date"]).astimezone(EAT)
+            forecast = (e.get("forecast") or "").strip() or "-"
+            previous = (e.get("previous") or "").strip() or "-"
+            actual = (e.get("actual") or "").strip()
+            eid = f"{currency}|{title}|{dt.isoformat()}"
+
+            row = con.execute(
+                """
+                INSERT INTO events (id, title, currency, impact, event_time, forecast, previous, actual, theme)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (id) DO UPDATE SET
+                    impact = EXCLUDED.impact,
+                    forecast = EXCLUDED.forecast,
+                    previous = EXCLUDED.previous,
+                    actual = CASE WHEN EXCLUDED.actual <> '' THEN EXCLUDED.actual ELSE events.actual END
+                RETURNING id, title, currency, impact, event_time, forecast, previous, actual, theme, notified
+                """,
+                (eid, title, currency, impact, dt, forecast, previous, actual, detect_theme(title)),
+            ).fetchone()
+
+            if row["actual"] and not row["notified"] and row["impact"] == "High":
+                newly_released.append(row)
+                con.execute("UPDATE events SET notified = TRUE WHERE id = %s", (row["id"],))
+    return newly_released
+    
     with db() as con:
         for e in items:
             impact = e.get("impact", "")
