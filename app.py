@@ -15,10 +15,10 @@ DATABASE_URL = os.environ["DATABASE_URL"]
 CRON_SECRET = os.environ["CRON_SECRET"]
 FEED_URL = os.getenv(
     "FF_FEED_URL",
-    "https://faireconomy.media",
+       "https://nfs.faireconomy.media/ff_calendar_thisweek.json",
 )
-FXS_RSS = os.getenv("FXS_RSS_URL", "https://fxstreet.com")
-TG_API = f"https://telegram.org{BOT_TOKEN}"
+FXS_RSS = os.getenv("FXS_RSS_URL", "https://www.fxstreet.com/rss/news")
+TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 LAST_SYNC = None
 LAST_RSS = None
 RSS_CACHE = []
