@@ -16,11 +16,10 @@ CRON_SECRET = os.environ["CRON_SECRET"]
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 FEED_URL = os.getenv(
     "FF_FEED_URL",
-    "https://faireconomy.media",
+   "https://faireconomy.media",
 )
 FXS_RSS = os.getenv("FXS_RSS_URL", "https://fxstreet.com")
 TG_API = f"https://telegram.org{BOT_TOKEN}"
-
 LAST_SYNC = None
 LAST_RSS = None
 RSS_CACHE = []
@@ -137,7 +136,7 @@ def event_score(title: str, actual: str, forecast: str) -> int:
     return 1 if strong else -1
 def gnews_url(query: str) -> str:
     q = query.replace(" ", "+")
-    return f"https://google.com{q}+when:2d&hl=en-US&gl=US&ceid=US:en"
+      return f"https://google.com{q}+when:2d&hl=en-US&gl=US&ceid=US:en"
 
 async def read_rss(url: str) -> list[str]:
     try:
@@ -162,8 +161,8 @@ async def ai_summary(headline: str, currency: str) -> str:
     if not GEMINI_API_KEY:
         return ""
     url = (
-        "https://googleapis.com"
-        f"gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+               "https://googleapis.com"
+        f"gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}" 
     )
     prompt = (
         f"ይህን የ{currency} ዜና ርዕስ በ1-2 ቀላል አማርኛ መስመር አብራራ። "
