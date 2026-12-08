@@ -20,10 +20,8 @@ TG_API = f"https://telegram.org{BOT_TOKEN}"
 
 app = FastAPI()
 
-
 def db():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
-
 
 def init_db():
     with db() as con:
@@ -47,11 +45,9 @@ def init_db():
             """
         )
 
-
 @app.on_event("startup")
 def on_startup():
     init_db()
-
 
 def detect_theme(title: str) -> str:
     t = title.lower()
@@ -65,7 +61,6 @@ def detect_theme(title: str) -> str:
         return "growth"
     return "general"
 
-
 def theme_label(theme: str) -> str:
     return {
         "inflation": "የዋጋ ግሽበት",
@@ -74,7 +69,6 @@ def theme_label(theme: str) -> str:
         "growth": "የኢኮኖሚ እድገት / ፍላጎት",
         "general": "አጠቃላይ ኢኮኖሚ",
     }.get(theme, "አጠቃላይ ኢኮኖሚ")
-
 
 def to_num(val: str):
     if not val or val in ("-", ""):
@@ -92,7 +86,6 @@ def to_num(val: str):
         n *= 1_000_000_000
     return n
 
-
 def compare_result(title: str, actual: str, forecast: str, currency: str) -> str:
     a, f = to_num(actual), to_num(forecast)
     if a is None:
@@ -108,8 +101,6 @@ def compare_result(title: str, actual: str, forecast: str, currency: str) -> str
     if strong:
         return f"{diff_word} ({actual} vs {forecast}) → ለ {currency} ጠንካራ ሊሆን ይችላል።"
     return f"{diff_word} ({actual} vs {forecast}) → ለ {currency} ደካማ ሊሆን ይችላል።"
-
-
 def pair_hint(currency: str) -> str:
     hints = {
         "USD": "EURUSD, GBPUSD, XAUUSD (ወርቅ), USDJPY",
@@ -122,7 +113,6 @@ def pair_hint(currency: str) -> str:
         "CHF": "USDCHF",
     }
     return hints.get(currency, currency)
-
 
 def menu():
     return {
@@ -142,14 +132,12 @@ def menu():
         ]
     }
 
-
 async def tg_send(chat_id: int, text: str):
     async with httpx.AsyncClient(timeout=15) as client:
         await client.post(
             f"{TG_API}/sendMessage",
             json={"chat_id": chat_id, "text": text[:4000], "reply_markup": menu()},
         )
-
 
 async def tg_edit(chat_id: int, message_id: int, text: str):
     async with httpx.AsyncClient(timeout=15) as client:
@@ -164,7 +152,6 @@ async def tg_edit(chat_id: int, message_id: int, text: str):
         )
         if r.status_code != 200:
             await tg_send(chat_id, text)
-
 
 async def sync_calendar() -> list[dict]:
     async with httpx.AsyncClient(timeout=20) as client:
@@ -205,10 +192,8 @@ async def sync_calendar() -> list[dict]:
                 con.execute("UPDATE events SET notified = TRUE WHERE id = %s", (row["id"],))
     return newly_released
 
-
 def fmt_time(dt: datetime) -> str:
     return dt.astimezone(EAT).strftime("%a %b %d • %H:%M EAT")
-
 
 def memory_context(currency: str, exclude_id: str) -> str:
     since = datetime.now(EAT) - timedelta(days=21)
@@ -249,7 +234,6 @@ def build_today() -> str:
         )
     return "\n".join(out)
 
-
 def build_week() -> str:
     now = datetime.now(EAT)
     s = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -267,7 +251,6 @@ def build_week() -> str:
             f"{fmt_time(r['event_time'])} | ግምት: {r['forecast']}"
         )
     return "\n".join(out)
-
 
 def build_memory(days: int, label: str) -> str:
     now = datetime.now(EAT)
@@ -288,7 +271,6 @@ def build_memory(days: int, label: str) -> str:
             f"ማብራሪያ: {compare_result(r['title'], r['actual'], r['forecast'], r['currency'])}"
         )
     return "\n".join(out)
-
 
 def build_link_all() -> str:
     since = datetime.now(EAT) - timedelta(days=30)
@@ -320,7 +302,6 @@ def build_link_all() -> str:
             )
     return "\n".join(out)
 
-
 def build_guess() -> str:
     now = datetime.now(EAT)
     with db() as con:
@@ -340,7 +321,6 @@ def build_guess() -> str:
             f"• Pairs: {pair_hint(r['currency'])}"
         )
     return "\n".join(out)
-
 
 @app.post("/webhook")
 async def webhook(req: Request):
@@ -379,7 +359,6 @@ async def webhook(req: Request):
         await tg_edit(chat_id, msg_id, txt)
     return {"ok": True}
 
-
 @app.get("/tick")
 async def tick(secret: str = ""):
     if secret != CRON_SECRET:
@@ -401,7 +380,6 @@ async def tick(secret: str = ""):
         for cid in subs:
             await tg_send(cid, msg)
     return {"sent": len(released) * len(subs)}
-
 
 @app.get("/")
 def health():
