@@ -26,6 +26,19 @@ PAIRS = {
     "XAUUSD": ("XAU", "USD"),
     "USDCAD": ("USD", "CAD"),
     "AUDUSD": ("AUD", "USD"),
+    "NZDUSD": ("NZD", "USD"),
+    "USDCHF": ("USD", "CHF"),
+    "EURJPY": ("EUR", "JPY"),
+    "GBPJPY": ("GBP", "JPY"),
+}
+
+INDICES = {
+    "US30": ("US30 (Dow)", ["USD"]),
+    "NAS100": ("NAS100 (Tech)", ["USD"]),
+    "SPX500": ("SPX500 (S&P)", ["USD"]),
+    "STOCKS": ("US Stocks (Macro)", ["USD"]),
+    "GER40": ("GER40 (DAX)", ["EUR"]),
+    "UK100": ("UK100 (FTSE)", ["GBP"]),
 }
 
 app = FastAPI()
@@ -75,15 +88,6 @@ def detect_theme(title: str) -> str:
         return "growth"
     return "general"
 
-def theme_label(theme: str) -> str:
-    return {
-        "inflation": "የዋጋ ግሽበት",
-        "jobs": "የስራ ገበያ",
-        "central_bank": "ማዕከላዊ ባንክ / ወለድ",
-        "growth": "የኢኮኖሚ እድገት / ፍላጎት",
-        "general": "አጠቃላይ ኢኮኖሚ",
-    }.get(theme, "አጠቃላይ ኢኮኖሚ")
-
 def to_num(val: str):
     if not val or val in ("-", ""):
         return None
@@ -116,8 +120,17 @@ def speech_note(title: str, currency: str, event_time: datetime) -> str:
     return (
         f"ንግግሩ አልቋል። ርዕስ: {title}። "
         f"ይህ feed የንግግሩን ቃል ስለማይሰጥ ውሳኔ አልተረጋገጠም፤ "
-        f"የ{currency} ወለድ መጨመር/መያዝ ከተነሳ {currency} ሊጠነክር፣ መቀነስ ከተነሳ ሊዳከም ይችላል።"
+        f"የ{currency} ወለድ መያዝ/መጨመር ከተነሳ {currency} ሊጠነክር፣ Stocks/Indices ግን ጫና ሊያዩ ይችላሉ።"
     )
+
+def equity_note(theme: str, sc: int) -> str:
+    if sc == 0:
+        return ""
+    if theme in ("inflation", "central_bank"):
+        return " | Stocks/Indices: ጫና ሊኖር ይችላል" if sc > 0 else " | Stocks/Indices: ድጋፍ ሊኖር ይችላል"
+    if theme in ("growth", "jobs"):
+        return " | Stocks/Indices: እድገት ድጋፍ (ግን የወለድ ፍራቻ እይ)" if sc > 0 else " | Stocks/Indices: የመቀዛቀዝ ስጋት"
+    return ""
 
 def compare_result(title: str, actual: str, forecast: str, currency: str, event_time: datetime) -> str:
     if is_speech(title):
@@ -133,9 +146,8 @@ def compare_result(title: str, actual: str, forecast: str, currency: str, event_
         return f"ከግምት ጋር እኩል ({actual} vs {forecast}) → ረጅም አቅጣጫ አይሰጥም።"
     sc = event_score(title, actual, forecast)
     diff_word = "ከግምት በላይ" if a > f else "ከግምት በታች"
-    if sc > 0:
-        return f"{diff_word} ({actual} vs {forecast}) → ለ {currency} ጠንካራ ሊሆን ይችላል።"
-    return f"{diff_word} ({actual} vs {forecast}) → ለ {currency} ደካማ ሊሆን ይችላል።"
+    side = f"ለ {currency} ጠንካራ" if sc > 0 else f"ለ {currency} ደካማ"
+    return f"{diff_word} ({actual} vs {forecast}) → {side} ሊሆን ይችላል{equity_note(detect_theme(title), sc)}።"
 
 def menu():
     return {
@@ -146,13 +158,16 @@ def menu():
             ],
             [
                 {"text": "Pairs", "callback_data": "pairs"},
+                {"text": "Indices/Stocks", "callback_data": "idx_menu"},
+            ],
+            [
                 {"text": "አነጻጽር", "callback_data": "cmp_menu"},
+                {"text": "ግምታዊ", "callback_data": "guess"},
             ],
             [
                 {"text": "ሚሞሪ (ትናንት)", "callback_data": "mem_y"},
                 {"text": "ሚሞሪ (ሳምንት)", "callback_data": "mem_w"},
             ],
-            [{"text": "ግምታዊ", "callback_data": "guess"}],
         ]
     }
 
@@ -170,9 +185,29 @@ def pairs_menu():
                 {"text": "AUD/USD", "callback_data": "pair:AUDUSD"},
             ],
             [
-                {"text": "USD ብቻ", "callback_data": "cur:USD"},
-                {"text": "EUR ብቻ", "callback_data": "cur:EUR"},
-                {"text": "GBP ብቻ", "callback_data": "cur:GBP"},
+                {"text": "NZD/USD", "callback_data": "pair:NZDUSD"},
+                {"text": "USD/CHF", "callback_data": "pair:USDCHF"},
+            ],
+            [
+                {"text": "EUR/JPY", "callback_data": "pair:EURJPY"},
+                {"text": "GBP/JPY", "callback_data": "pair:GBPJPY"},
+            ],
+            [{"text": "← ዋና ምናሌ", "callback_data": "home"}],
+        ]
+    }
+
+def idx_menu():
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "US30", "callback_data": "idx:US30"},
+                {"text": "NAS100", "callback_data": "idx:NAS100"},
+                {"text": "SPX500", "callback_data": "idx:SPX500"},
+            ],
+            [
+                {"text": "US Stocks", "callback_data": "idx:STOCKS"},
+                {"text": "GER40", "callback_data": "idx:GER40"},
+                {"text": "UK100", "callback_data": "idx:UK100"},
             ],
             [{"text": "← ዋና ምናሌ", "callback_data": "home"}],
         ]
@@ -188,6 +223,10 @@ def cmp_menu():
             [
                 {"text": "USD vs JPY", "callback_data": "cmp:USD:JPY"},
                 {"text": "EUR vs GBP", "callback_data": "cmp:EUR:GBP"},
+            ],
+            [
+                {"text": "AUD vs NZD", "callback_data": "cmp:AUD:NZD"},
+                {"text": "USD vs CAD", "callback_data": "cmp:USD:CAD"},
             ],
             [{"text": "← ዋና ምናሌ", "callback_data": "home"}],
         ]
@@ -283,8 +322,8 @@ def build_today() -> str:
             (s, s + timedelta(days=1)),
         ).fetchall()
     if not rows:
-        return "ዛሬ High/Medium ዜና የለም። ለተወሰነ currency 'Pairs' ንካ።"
-    return "የዛሬ ዜናዎች (አጭር — ለዝርዝር 'Pairs' ንካ):" + "".join(fmt_row(r) for r in rows)
+        return "ዛሬ High/Medium ዜና የለም። 'Pairs' ወይም 'Indices/Stocks' ንካ።"
+    return "የዛሬ ዜናዎች:" + "".join(fmt_row(r) for r in rows)
 
 def build_week() -> str:
     s = datetime.now(EAT).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -300,17 +339,6 @@ def build_week() -> str:
         out.append(f"\n🔴 {r['currency']} — {r['title']} ({fmt_time(r['event_time'])}) | ግምት: {r['forecast']}")
     return "\n".join(out)
 
-def build_currency(cur: str) -> str:
-    now = datetime.now(EAT)
-    with db() as con:
-        rows = con.execute(
-            "SELECT * FROM events WHERE currency = %s AND event_time >= %s AND event_time < %s ORDER BY event_time ASC LIMIT 8",
-            (cur, now - timedelta(days=2), now + timedelta(days=5)),
-        ).fetchall()
-    if not rows:
-        return f"ለ {cur} ዜና አልተገኘም።"
-    return f"{cur} ዜናዎች:" + "".join(fmt_row(r) for r in rows)
-
 def build_pair(pair: str) -> str:
     base, quote = PAIRS[pair]
     curs = [quote] if base == "XAU" else [base, quote]
@@ -324,6 +352,19 @@ def build_pair(pair: str) -> str:
         return f"ለ {base}/{quote} ዜና አልተገኘም።"
     return f"{base}/{quote} ዜናዎች:" + "".join(fmt_row(r) for r in rows)
 
+def build_index(key: str) -> str:
+    label, curs = INDICES[key]
+    now = datetime.now(EAT)
+    with db() as con:
+        rows = con.execute(
+            "SELECT * FROM events WHERE currency = ANY(%s) AND event_time >= %s AND event_time < %s ORDER BY event_time ASC LIMIT 8",
+            (curs, now - timedelta(days=2), now + timedelta(days=5)),
+        ).fetchall()
+    if not rows:
+        return f"ለ {label} ዜና አልተገኘም።"
+    note = "\nማስታወሻ: የኩባንያ earnings ሳይሆን macro ዜና ነው።"
+    return f"{label}:" + note + "".join(fmt_row(r) for r in rows)
+
 def cur_score(cur: str) -> tuple[int, int]:
     since = datetime.now(EAT) - timedelta(days=7)
     with db() as con:
@@ -331,8 +372,7 @@ def cur_score(cur: str) -> tuple[int, int]:
             "SELECT title, actual, forecast FROM events WHERE currency = %s AND actual <> '' AND event_time >= %s",
             (cur, since),
         ).fetchall()
-    score = sum(event_score(r["title"], r["actual"], r["forecast"]) for r in rows)
-    return score, len(rows)
+    return sum(event_score(r["title"], r["actual"], r["forecast"]) for r in rows), len(rows)
 
 def build_compare(c1: str, c2: str) -> str:
     s1, n1 = cur_score(c1)
@@ -346,7 +386,7 @@ def build_compare(c1: str, c2: str) -> str:
     else:
         verdict = f"{c1} እና {c2} ተመጣጣኝ ናቸው — ቀጣዩን High ዜና ጠብቅ።"
     return (
-        f"{c1} vs {c2} (ያለፉት 7 ቀናት):\n"
+        f"{c1} vs {c2} (7 ቀናት):\n"
         f"• {c1}: ነጥብ {s1:+d} ({n1} ውጤቶች)\n"
         f"• {c2}: ነጥብ {s2:+d} ({n2} ውጤቶች)\n"
         f"ድምዳሜ: {verdict}"
@@ -391,7 +431,7 @@ async def webhook(req: Request):
         with db() as con:
             con.execute("INSERT INTO subscribers (chat_id) VALUES (%s) ON CONFLICT DO NOTHING", (chat_id,))
         await sync_calendar()
-        await tg_send(chat_id, "ዝግጁ ነኝ። ለአጭር እይታ 'Pairs' ወይም 'አነጻጽር' ንካ፦")
+        await tg_send(chat_id, "ዝግጁ ነኝ። Pairs፣ Indices/Stocks፣ ወይም አነጻጽር ምረጥ፦")
         return {"ok": True}
 
     if "callback_query" in data:
@@ -404,13 +444,15 @@ async def webhook(req: Request):
         if act == "home":
             await tg_edit(chat_id, msg_id, "ዋና ምናሌ፦", menu())
         elif act == "pairs":
-            await tg_edit(chat_id, msg_id, "Pair ወይም Currency ምረጥ፦", pairs_menu())
+            await tg_edit(chat_id, msg_id, "Pair ምረጥ፦", pairs_menu())
+        elif act == "idx_menu":
+            await tg_edit(chat_id, msg_id, "Index ወይም Stocks ምረጥ፦", idx_menu())
         elif act == "cmp_menu":
             await tg_edit(chat_id, msg_id, "የትኞቹን ታነጻጽራለህ?", cmp_menu())
         elif act.startswith("pair:"):
             await tg_edit(chat_id, msg_id, build_pair(act.split(":", 1)[1]), pairs_menu())
-        elif act.startswith("cur:"):
-            await tg_edit(chat_id, msg_id, build_currency(act.split(":", 1)[1]), pairs_menu())
+        elif act.startswith("idx:"):
+            await tg_edit(chat_id, msg_id, build_index(act.split(":", 1)[1]), idx_menu())
         elif act.startswith("cmp:"):
             _, c1, c2 = act.split(":")
             await tg_edit(chat_id, msg_id, build_compare(c1, c2), cmp_menu())
