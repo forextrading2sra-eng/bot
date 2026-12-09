@@ -14,10 +14,12 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATABASE_URL = os.environ["DATABASE_URL"]
 CRON_SECRET = os.environ["CRON_SECRET"]
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-• FEED_URL: "https://" + "nfs.faireconomy.media" + "/ff_calendar_thisweek.json",
-• FXS_RSS: "https://" + "https://fxstreet.com" + "/rss/news"
-• TG_API: "https://" + "api.telegram.org" + f"/bot{BOT_TOKEN}"
-• ask_ai: "https://" + "https://googleapis.com" + "/v1beta/models/" + f"gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+FEED_URL = os.getenv(
+    "FF_FEED_URL",
+    "https://faireconomy.media",
+)
+FXS_RSS = os.getenv("FXS_RSS_URL", "https://fxstreet.com")
+TG_API = f"https://telegram.org{BOT_TOKEN}"
 
 LAST_SYNC = None
 SPEECH_CACHE = {}
@@ -89,8 +91,6 @@ def init_db():
 @app.on_event("startup")
 def on_startup():
     init_db()
-
-
 def is_speech(title: str) -> bool:
     t = title.lower()
     return any(k in t for k in ("speaks", "speech", "press conference", "testifies", "remarks"))
@@ -133,9 +133,16 @@ def event_score(title: str, actual: str, forecast: str) -> int:
     inverse = any(k in title.lower() for k in ("unemployment", "jobless"))
     strong = (a < f) if inverse else (a > f)
     return 1 if strong else -1
+
+
 def speaker_query(title: str, currency: str) -> str:
     clean = re.sub(r"\b(speaks|testifies|remarks|speech|press conference)\b", "", title, flags=re.I)
-    clean = re.sub(r"\b(FOMC|MPC|ECB|BOE|BOJ|BOC|RBA|RBNZ|SNB|Member|Gov|Chair|President|President-Designate|Treasury|Sec)\b", "", clean, flags=re.I)
+    clean = re.sub(
+        r"\b(FOMC|MPC|ECB|BOE|BOJ|BOC|RBA|RBNZ|SNB|Member|Gov|Chair|President|President-Designate|Treasury|Sec)\b",
+        "",
+        clean,
+        flags=re.I,
+    )
     words = [w for w in clean.split() if len(w) > 2]
     bank = BANK_NAME.get(currency, currency)
     if words:
@@ -177,14 +184,16 @@ async def ask_ai(cache_key: str, prompt: str) -> str:
         return ""
 
 
-lookup_speech: "https://" + "https://google.com" + f"/rss/search?q={q.replace(' ', '+')}+when:3d&hl=en-US&gl=US&ceid=US:en"
+async def lookup_speech(title: str, currency: str) -> str:
     q = speaker_query(title, currency)
     now = datetime.now(NY)
     cached = SPEECH_CACHE.get(q)
     if cached and (now - cached[0]) < timedelta(minutes=20):
         return cached[1]
-
-    url = f"https://google.com{q.replace(' ', '+')}+when:3d&hl=en-US&gl=US&ceid=US:en"
+    url = (
+        "https://google.com"
+        f"?q={q.replace(' ', '+')}+when:3d&hl=en-US&gl=US&ceid=US:en"
+    )
     hits = await read_rss(url)
     if not hits:
         hits = [h for h in await read_rss(FXS_RSS) if q.split()[0].lower() in h.lower()]
@@ -197,8 +206,6 @@ lookup_speech: "https://" + "https://google.com" + f"/rss/search?q={q.replace(' 
         )
     SPEECH_CACHE[q] = (now, headline)
     return headline
-
-
 async def warm_speeches(rows: list[dict]):
     now = datetime.now(NY)
     for r in rows:
@@ -247,6 +254,8 @@ def simple_explain(title: str, actual: str, forecast: str, currency: str, event_
     if event_score(title, actual, forecast) > 0:
         return f"ከተጠበቀው ተሻለ → {currency} ሊጠነክር ይችላል።"
     return f"ከተጠበቀው ቀነሰ → {currency} ሊዳከም ይችላል።"
+
+
 def menu():
     return {
         "inline_keyboard": [
@@ -355,8 +364,6 @@ async def tg_edit(chat_id: int, message_id: int, text: str, markup=None):
         )
         if r.status_code != 200:
             await tg_send(chat_id, text, markup or menu())
-
-
 async def sync_calendar(force: bool = False) -> list[dict]:
     global LAST_SYNC
     now = datetime.now(NY)
