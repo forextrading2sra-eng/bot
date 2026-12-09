@@ -16,11 +16,10 @@ CRON_SECRET = os.environ["CRON_SECRET"]
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 FEED_URL = os.getenv(
     "FF_FEED_URL",
-    "https://faireconomy.media"
+    "https://" + "nfs.faireconomy.media" + "/ff_calendar_thisweek.json",
 )
-"https://fxstreet.com"
-f"https://telegram.org{BOT_TOKEN}"
-
+FXS_RSS = os.getenv("FXS_RSS_URL", "https://" + "www.fxstreet.com" + "/rss/news")
+TG_API = "https://" + "api.telegram.org" + f"/bot{BOT_TOKEN}"
 
 LAST_SYNC = None
 LAST_RSS = None
