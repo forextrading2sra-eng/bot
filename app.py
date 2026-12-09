@@ -20,6 +20,7 @@ FEED_URL = os.getenv(
 )
 FXS_RSS = os.getenv("FXS_RSS_URL", "https://fxstreet.com")
 TG_API = f"https://telegram.org{BOT_TOKEN}"
+
 LAST_SYNC = None
 LAST_RSS = None
 RSS_CACHE = []
