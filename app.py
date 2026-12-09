@@ -14,12 +14,10 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATABASE_URL = os.environ["DATABASE_URL"]
 CRON_SECRET = os.environ["CRON_SECRET"]
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-FEED_URL = os.getenv(
-    "FF_FEED_URL",
-    "https://faireconomy.media",
-)
-FXS_RSS = os.getenv("FXS_RSS_URL", "https://fxstreet.com")
-TG_API = f"https://telegram.org{BOT_TOKEN}"
+• FEED_URL: "https://" + "nfs.faireconomy.media" + "/ff_calendar_thisweek.json",
+• FXS_RSS: "https://" + "https://fxstreet.com" + "/rss/news"
+• TG_API: "https://" + "api.telegram.org" + f"/bot{BOT_TOKEN}"
+• ask_ai: "https://" + "https://googleapis.com" + "/v1beta/models/" + f"gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
 
 LAST_SYNC = None
 SPEECH_CACHE = {}
@@ -179,7 +177,7 @@ async def ask_ai(cache_key: str, prompt: str) -> str:
         return ""
 
 
-async def lookup_speech(title: str, currency: str) -> str:
+lookup_speech: "https://" + "https://google.com" + f"/rss/search?q={q.replace(' ', '+')}+when:3d&hl=en-US&gl=US&ceid=US:en"
     q = speaker_query(title, currency)
     now = datetime.now(NY)
     cached = SPEECH_CACHE.get(q)
