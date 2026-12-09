@@ -516,3 +516,127 @@ async def build_weekly_pair(pair: str) -> str:
         elif diff < 0:
             lean = f"{quote} ስለበለጠ ወደ ታች ሊያዘነብል ይችላል።"
         else:
+            lean = "ሁለቱም ተመጣጣኝ ናቸው።"
+        b_txt = "\n".join(
+            f"• {r['title']}: {r['actual']} (ግምት {r['forecast']})" for r in rb[:3]
+        ) or "• የወጣ ውጤት ገና የለም"
+        q_txt = "\n".join(
+            f"• {r['title']}: {r['actual']} (ግምት {r['forecast']})" for r in rq[:3]
+        ) or "• የወጣ ውጤት ገና የለም"
+        base_txt = f"ሳምንታዊ ትንተና — {base}/{quote}\n\n{base} (ነጥብ {sb:+d})\n{b_txt}\n\n{quote} (ነጥብ {sq:+d})\n{q_txt}\n\nዝንባሌ: {lean}"
+
+    day_key = f"wk:{pair}:{datetime.now(NY).strftime('%Y-%m-%d-%H')}"
+    ai_note = await ask_ai(
+        day_key,
+        "ይህን መረጃ ብቻ ተጠቅመህ በ2-3 ቀላል አማርኛ መስመር አብራራ። "
+        "አዲስ ቁጥር አትፍጠር። የግብይት ትእዛዝ አትስጥ።\n\n" + base_txt,
+    )
+    if ai_note:
+        return base_txt + "\n\nAI ማብራሪያ:\n" + ai_note + "\n(ለመረጃ ብቻ)"
+    return base_txt + "\n(ለመረጃ ብቻ)"
+
+
+def build_compare(c1: str, c2: str) -> str:
+    s1, r1 = cur_history(c1)
+    s2, r2 = cur_history(c2)
+    if not r1 and not r2:
+        return f"{c1} እና {c2}: የወጣ ውጤት ገና የለም።"
+    if s1 > s2:
+        verdict = f"{c1} ጠንካራ ይመስላል።"
+    elif s2 > s1:
+        verdict = f"{c2} ጠንካራ ይመስላል።"
+    else:
+        verdict = "ሁለቱም ተመጣጣኝ ናቸው።"
+    return f"{c1} ከ {c2}\n\n{c1}: ነጥብ {s1:+d}\n{c2}: ነጥብ {s2:+d}\n\nማጠቃለያ: {verdict}"
+
+
+async def build_memory(days: int, label: str) -> str:
+    now = datetime.now(NY)
+    end = now.replace(hour=0, minute=0, second=0, microsecond=0) if days == 1 else now
+    start = end - timedelta(days=days)
+    with db() as con:
+        rows = con.execute(
+            "SELECT * FROM events WHERE event_time >= %s AND event_time < %s AND (actual <> '' OR title ILIKE '%%speaks%%' OR title ILIKE '%%press conference%%') ORDER BY event_time DESC LIMIT 7",
+            (start, end),
+        ).fetchall()
+    if not rows:
+        return f"በ{label} የወጣ ውጤት የለም።"
+    await warm_speeches(rows)
+    return join_blocks(f"ያለፉ ውጤቶች ({label})", rows)
+
+
+@app.post("/webhook")
+async def webhook(req: Request):
+    data = await req.json()
+    if "message" in data:
+        chat_id = data["message"]["chat"]["id"]
+        with db() as con:
+            con.execute(
+                "INSERT INTO subscribers (chat_id) VALUES (%s) ON CONFLICT DO NOTHING",
+                (chat_id,),
+            )
+        await sync_calendar()
+        await tg_send(chat_id, "ዝግጁ ነኝ (NY ሰዓት)። ከታች ያለውን ምረጥ፦")
+        return {"ok": True}
+
+    if "callback_query" in data:
+        cq = data["callback_query"]
+        chat_id = cq["message"]["chat"]["id"]
+        msg_id = cq["message"]["message_id"]
+        act = cq["data"]
+        await sync_calendar()
+
+        if act == "home":
+            await tg_edit(chat_id, msg_id, "ዋና ምናሌ፦", menu())
+        elif act == "pairs":
+            await tg_edit(chat_id, msg_id, "Pair ምረጥ፦", pairs_menu("pair"))
+        elif act == "wk_menu":
+            await tg_edit(chat_id, msg_id, "ለሳምንታዊ ትንተና Pair ምረጥ፦", pairs_menu("wk"))
+        elif act == "idx_menu":
+            await tg_edit(chat_id, msg_id, "Index ወይም Stocks ምረጥ፦", idx_menu())
+        elif act == "cmp_menu":
+            await tg_edit(chat_id, msg_id, "የትኞቹን ታነጻጽራለህ?", cmp_menu())
+        elif act.startswith("pair:"):
+            await tg_edit(chat_id, msg_id, await build_pair(act.split(":", 1)[1]), pairs_menu("pair"))
+        elif act.startswith("wk:"):
+            await tg_edit(chat_id, msg_id, await build_weekly_pair(act.split(":", 1)[1]), pairs_menu("wk"))
+        elif act.startswith("idx:"):
+            await tg_edit(chat_id, msg_id, await build_index(act.split(":", 1)[1]), idx_menu())
+        elif act.startswith("cmp:"):
+            _, c1, c2 = act.split(":")
+            await tg_edit(chat_id, msg_id, build_compare(c1, c2), cmp_menu())
+        elif act == "today":
+            await tg_edit(chat_id, msg_id, await build_today())
+        elif act == "week":
+            await tg_edit(chat_id, msg_id, build_week())
+        elif act == "mem_y":
+            await tg_edit(chat_id, msg_id, await build_memory(1, "ትናንት"))
+        else:
+            await tg_edit(chat_id, msg_id, await build_memory(7, "ሳምንት"))
+    return {"ok": True}
+
+
+@app.get("/tick")
+async def tick(secret: str = ""):
+    if secret != CRON_SECRET:
+        raise HTTPException(status_code=403, detail="bad secret")
+    released = await sync_calendar()
+    if not released:
+        return {"sent": 0}
+    with db() as con:
+        subs = [r["chat_id"] for r in con.execute("SELECT chat_id FROM subscribers").fetchall()]
+    for r in released:
+        base_msg = "🚨 ዋና ዜና ወጣ\n\n" + fmt_row(r)
+        ai_note = await ask_ai(
+            f"rel:{r['id']}",
+            "ይህን የወጣ ዜና በ2 ቀላል አማርኛ መስመር አብራራ። አዲስ ቁጥር አትፍጠር።\n\n" + base_msg,
+        )
+        msg = base_msg + ("\n\nAI ማብራሪያ:\n" + ai_note if ai_note else "")
+        for cid in subs:
+            await tg_send(cid, msg)
+    return {"sent": len(released) * len(subs)}
+
+
+@app.get("/")
+def health():
+    return {"status": "ok"}
