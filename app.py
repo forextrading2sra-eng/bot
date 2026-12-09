@@ -9,21 +9,20 @@ import psycopg
 from fastapi import FastAPI, HTTPException, Request
 from psycopg.rows import dict_row
 
-EAT = ZoneInfo("Africa/Addis_Ababa")
+NY = ZoneInfo("America/New_York")
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 DATABASE_URL = os.environ["DATABASE_URL"]
 CRON_SECRET = os.environ["CRON_SECRET"]
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 FEED_URL = os.getenv(
     "FF_FEED_URL",
-    "https://" + "nfs.faireconomy.media" + "/ff_calendar_thisweek.json",
+    "https://faireconomy.media",
 )
-FXS_RSS = os.getenv("FXS_RSS_URL", "https://" + "www.fxstreet.com" + "/rss/news")
-TG_API = "https://" + "api.telegram.org" + f"/bot{BOT_TOKEN}"
+FXS_RSS = os.getenv("FXS_RSS_URL", "https://fxstreet.com")
+TG_API = f"https://telegram.org{BOT_TOKEN}"
 
 LAST_SYNC = None
-LAST_RSS = None
-RSS_CACHE = []
+SPEECH_CACHE = {}
 AI_CACHE = {}
 
 PAIRS = {
@@ -48,21 +47,15 @@ INDICES = {
     "UK100": ("UK100", ["GBP"]),
 }
 
-CUR_WORDS = {
-    "USD": ("fed", "powell", "fomc", "dollar", "usd", "us "),
-    "EUR": ("ecb", "lagarde", "euro", "eur", "eurozone"),
-    "GBP": ("boe", "bailey", "pound", "sterling", "gbp", "uk "),
-    "JPY": ("boj", "ueda", "yen", "jpy", "japan"),
-    "CAD": ("boc", "macklem", "loonie", "cad", "canada"),
-    "AUD": ("rba", "bullock", "aussie", "aud", "australia"),
-    "NZD": ("rbnz", "kiwi", "nzd", "new zealand"),
-    "CHF": ("snb", "schlegel", "franc", "chf", "swiss"),
-}
-
-BANK_FEEDS = {
-    "USD": "https://federalreserve.gov",
-    "EUR": "https://europa.eu",
-    "GBP": "https://bankofengland.co.uk",
+BANK_NAME = {
+    "USD": "Fed",
+    "EUR": "ECB",
+    "GBP": "BOE",
+    "JPY": "BOJ",
+    "CAD": "BOC",
+    "AUD": "RBA",
+    "NZD": "RBNZ",
+    "CHF": "SNB",
 }
 
 app = FastAPI()
@@ -142,9 +135,14 @@ def event_score(title: str, actual: str, forecast: str) -> int:
     inverse = any(k in title.lower() for k in ("unemployment", "jobless"))
     strong = (a < f) if inverse else (a > f)
     return 1 if strong else -1
-def gnews_url(query: str) -> str:
-    q = query.replace(" ", "+")
-    return f"https://google.com{q}+when:2d&hl=en-US&gl=US&ceid=US:en"
+def speaker_query(title: str, currency: str) -> str:
+    clean = re.sub(r"\b(speaks|testifies|remarks|speech|press conference)\b", "", title, flags=re.I)
+    clean = re.sub(r"\b(FOMC|MPC|ECB|BOE|BOJ|BOC|RBA|RBNZ|SNB|Member|Gov|Chair|President|President-Designate|Treasury|Sec)\b", "", clean, flags=re.I)
+    words = [w for w in clean.split() if len(w) > 2]
+    bank = BANK_NAME.get(currency, currency)
+    if words:
+        return f"{' '.join(words[-2:])} {bank}"
+    return f"{bank} interest rate"
 
 
 async def read_rss(url: str) -> list[str]:
@@ -154,60 +152,60 @@ async def read_rss(url: str) -> list[str]:
             if r.status_code != 200:
                 return []
         root = ET.fromstring(r.text)
-        return [el.text.strip() for el in root.findall(".//item/title") if el.text][:15]
+        return [el.text.strip() for el in root.findall(".//item/title") if el.text][:10]
     except Exception:
         return []
 
 
-def find_match(currency: str) -> str:
-    keys = CUR_WORDS.get(currency, (currency.lower(),))
-    for h in RSS_CACHE:
-        hl = h.lower()
-        if any(k in hl for k in keys):
-            return h
-    return ""
-
-
-async def ai_summary(headline: str, currency: str) -> str:
+async def ask_ai(cache_key: str, prompt: str) -> str:
     if not GEMINI_API_KEY:
         return ""
+    if cache_key in AI_CACHE:
+        return AI_CACHE[cache_key]
     url = (
         "https://googleapis.com"
         f"gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
     )
-    prompt = (
-        f"ይህን የ{currency} ዜና ርዕስ በ1-2 ቀላል አማርኛ መስመር አብራራ። "
-        "ያልተጻፈ ነገር አትጨምር። የግብይት ምክር አትስጥ።\n\nርዕስ: " + headline
-    )
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(timeout=12) as client:
             r = await client.post(url, json={"contents": [{"parts": [{"text": prompt}]}]})
             if r.status_code != 200:
                 return ""
-            return r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            txt = r.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+            if txt:
+                AI_CACHE[cache_key] = txt
+            return txt
     except Exception:
         return ""
 
 
-async def fetch_news() -> list[str]:
-    global LAST_RSS, RSS_CACHE
-    now = datetime.now(EAT)
-    if LAST_RSS and (now - LAST_RSS) < timedelta(minutes=15):
-        return RSS_CACHE
-    titles = await read_rss(FXS_RSS)
-    if len(titles) < 3:
-        for url in BANK_FEEDS.values():
-            titles.extend(await read_rss(url))
-        titles.extend(await read_rss(gnews_url("Fed OR ECB OR BOE speech interest rate")))
-    RSS_CACHE = titles
-    for cur in CUR_WORDS:
-        hit = find_match(cur)
-        if hit and hit not in AI_CACHE:
-            txt = await ai_summary(hit, cur)
-            if txt:
-                AI_CACHE[hit] = txt
-    LAST_RSS = now
-    return RSS_CACHE
+async def lookup_speech(title: str, currency: str) -> str:
+    q = speaker_query(title, currency)
+    now = datetime.now(NY)
+    cached = SPEECH_CACHE.get(q)
+    if cached and (now - cached[0]) < timedelta(minutes=20):
+        return cached[1]
+
+    url = f"https://google.com{q.replace(' ', '+')}+when:3d&hl=en-US&gl=US&ceid=US:en"
+    hits = await read_rss(url)
+    if not hits:
+        hits = [h for h in await read_rss(FXS_RSS) if q.split()[0].lower() in h.lower()]
+    headline = hits[0] if hits else ""
+    if headline:
+        await ask_ai(
+            f"sp:{headline}",
+            f"ይህን የ{currency} ንግግር ርዕስ በ1-2 ቀላል አማርኛ መስመር አብራራ። "
+            "ያልተጻፈ ነገር አትጨምር። የግብይት ምክር አትስጥ።\n\nርዕስ: " + headline,
+        )
+    SPEECH_CACHE[q] = (now, headline)
+    return headline
+
+
+async def warm_speeches(rows: list[dict]):
+    now = datetime.now(NY)
+    for r in rows:
+        if is_speech(r["title"]) and now >= r["event_time"] + timedelta(minutes=45):
+            await lookup_speech(r["title"], r["currency"])
 
 
 def gist_from_title(headline: str, currency: str) -> str:
@@ -221,22 +219,24 @@ def gist_from_title(headline: str, currency: str) -> str:
     return "ዋና ሐሳብ: ግልጽ የወለድ ቃል አልታየም።"
 
 
-def speech_note(currency: str, event_time: datetime) -> str:
-    now = datetime.now(EAT)
+def speech_note(title: str, currency: str, event_time: datetime) -> str:
+    now = datetime.now(NY)
     if now < event_time:
         return "ንግግር ነው — ገና አልጀመረም።"
     if now < event_time + timedelta(minutes=45):
         return "ንግግር ላይ ሊሆን ይችላል — ዋጋ በድንገት ሊዘል ይችላል።"
-    hit = find_match(currency)
+    q = speaker_query(title, currency)
+    cached = SPEECH_CACHE.get(q)
+    hit = cached[1] if cached else ""
     if hit:
-        body = AI_CACHE.get(hit) or gist_from_title(hit, currency)
+        body = AI_CACHE.get(f"sp:{hit}") or gist_from_title(hit, currency)
         return f"{body}\nርዕስ: {hit}"
-    return "ንግግሩ አልቋል፤ ዋና ሐሳቡ ገና አልተገኘም።"
+    return "ንግግሩ አልቋል፤ የንግግሩ ርዕስ አልተገኘም።"
 
 
 def simple_explain(title: str, actual: str, forecast: str, currency: str, event_time: datetime) -> str:
     if is_speech(title):
-        return speech_note(currency, event_time)
+        return speech_note(title, currency, event_time)
     if not (actual or "").strip():
         return "ውጤቱ ገና አልወጣም።"
     a, f = to_num(actual), to_num(forecast)
@@ -361,7 +361,7 @@ async def tg_edit(chat_id: int, message_id: int, text: str, markup=None):
 
 async def sync_calendar(force: bool = False) -> list[dict]:
     global LAST_SYNC
-    now = datetime.now(EAT)
+    now = datetime.now(NY)
     if not force and LAST_SYNC and (now - LAST_SYNC) < timedelta(minutes=10):
         return []
     try:
@@ -384,7 +384,7 @@ async def sync_calendar(force: bool = False) -> list[dict]:
                 continue
             currency = (e.get("country") or "").upper()
             title = e.get("title") or ""
-            dt = datetime.fromisoformat(e["date"]).astimezone(EAT)
+            dt = datetime.fromisoformat(e["date"]).astimezone(NY)
             forecast = (e.get("forecast") or "").strip() or "-"
             previous = (e.get("previous") or "").strip() or "-"
             actual = (e.get("actual") or "").strip()
@@ -409,7 +409,7 @@ async def sync_calendar(force: bool = False) -> list[dict]:
 
 
 def fmt_time(dt: datetime) -> str:
-    return dt.astimezone(EAT).strftime("%a %b %d • %H:%M EAT")
+    return dt.astimezone(NY).strftime("%a %b %d • %I:%M %p NY")
 
 
 def fmt_row(r: dict) -> str:
@@ -427,18 +427,21 @@ def join_blocks(head: str, rows: list[dict]) -> str:
     return head + "\n\n" + "\n\n".join(fmt_row(r) for r in rows)
 
 
-def build_today() -> str:
-    s = datetime.now(EAT).replace(hour=0, minute=0, second=0, microsecond=0)
+async def build_today() -> str:
+    s = datetime.now(NY).replace(hour=0, minute=0, second=0, microsecond=0)
     with db() as con:
         rows = con.execute(
             "SELECT * FROM events WHERE event_time >= %s AND event_time < %s ORDER BY event_time ASC LIMIT 7",
             (s, s + timedelta(days=1)),
         ).fetchall()
-    return join_blocks("የዛሬ ዜናዎች", rows) if rows else "ዛሬ ዋና ዜና የለም።"
+    if not rows:
+        return "ዛሬ ዋና ዜና የለም።"
+    await warm_speeches(rows)
+    return join_blocks("የዛሬ ዜናዎች (NY)", rows)
 
 
 def build_week() -> str:
-    s = datetime.now(EAT).replace(hour=0, minute=0, second=0, microsecond=0)
+    s = datetime.now(NY).replace(hour=0, minute=0, second=0, microsecond=0)
     with db() as con:
         rows = con.execute(
             "SELECT * FROM events WHERE event_time >= %s AND event_time < %s AND impact = 'High' ORDER BY event_time ASC LIMIT 10",
@@ -446,36 +449,43 @@ def build_week() -> str:
         ).fetchall()
     if not rows:
         return "በዚህ ሳምንት ዋና ዜና የለም።"
-    return "የሳምንቱ ዋና ዜናዎች\n\n" + "\n\n".join(
+    return "የሳምንቱ ዋና ዜናዎች (NY)\n\n" + "\n\n".join(
         f"🔴 {r['currency']} — {r['title']}\n{fmt_time(r['event_time'])} | ግምት: {r['forecast']}"
         for r in rows
     )
 
 
-def build_pair(pair: str) -> str:
+async def build_pair(pair: str) -> str:
     base, quote = PAIRS[pair]
     curs = [quote] if base == "XAU" else [base, quote]
-    now = datetime.now(EAT)
+    now = datetime.now(NY)
     with db() as con:
         rows = con.execute(
             "SELECT * FROM events WHERE currency = ANY(%s) AND event_time >= %s AND event_time < %s ORDER BY event_time ASC LIMIT 7",
             (curs, now - timedelta(days=2), now + timedelta(days=5)),
         ).fetchall()
-    return join_blocks(f"{base}/{quote} ዜናዎች", rows) if rows else f"ለ {base}/{quote} ዜና የለም።"
+    if not rows:
+        return f"ለ {base}/{quote} ዜና የለም።"
+    await warm_speeches(rows)
+    return join_blocks(f"{base}/{quote} ዜናዎች (NY)", rows)
 
-def build_index(key: str) -> str:
+
+async def build_index(key: str) -> str:
     label, curs = INDICES[key]
-    now = datetime.now(EAT)
+    now = datetime.now(NY)
     with db() as con:
         rows = con.execute(
             "SELECT * FROM events WHERE currency = ANY(%s) AND event_time >= %s AND event_time < %s ORDER BY event_time ASC LIMIT 7",
             (curs, now - timedelta(days=2), now + timedelta(days=5)),
         ).fetchall()
-    return join_blocks(f"{label} (አጠቃላይ የኢኮኖሚ ዜና)", rows) if rows else f"ለ {label} ዜና የለም።"
+    if not rows:
+        return f"ለ {label} ዜና የለም።"
+    await warm_speeches(rows)
+    return join_blocks(f"{label} (NY)", rows)
 
 
 def cur_history(cur: str) -> tuple[int, list[dict]]:
-    since = datetime.now(EAT) - timedelta(days=14)
+    since = datetime.now(NY) - timedelta(days=14)
     with db() as con:
         rows = con.execute(
             "SELECT * FROM events WHERE currency = %s AND actual <> '' AND event_time >= %s ORDER BY event_time DESC LIMIT 5",
@@ -484,7 +494,7 @@ def cur_history(cur: str) -> tuple[int, list[dict]]:
     return sum(event_score(r["title"], r["actual"], r["forecast"]) for r in rows), rows
 
 
-def build_weekly_pair(pair: str) -> str:
+async def build_weekly_pair(pair: str) -> str:
     base, quote = PAIRS[pair]
     sq, rq = cur_history(quote)
     if base == "XAU":
@@ -497,121 +507,12 @@ def build_weekly_pair(pair: str) -> str:
         lines = "\n".join(
             f"• {r['title']}: {r['actual']} (ግምት {r['forecast']})" for r in rq[:4]
         ) or "• የወጣ ውጤት ገና የለም"
-        return f"ሳምንታዊ ትንተና — XAU/USD\n\nUSD (14 ቀናት • ነጥብ {sq:+d})\n{lines}\n\nዝንባሌ: {lean}\n(ለመረጃ ብቻ)"
-
-    sb, rb = cur_history(base)
-    diff = sb - sq
-    if diff > 0:
-        lean = f"{base} ስለበለጠ ወደ ላይ ሊያዘነብል ይችላል።"
-    elif diff < 0:
-        lean = f"{quote} ስለበለጠ ወደ ታች ሊያዘነብል ይችላል።"
+        base_txt = f"ሳምንታዊ ትንተና — XAU/USD\n\nUSD (ነጥብ {sq:+d})\n{lines}\n\nዝንባሌ: {lean}"
     else:
-        lean = "ሁለቱም ተመጣጣኝ ናቸው።"
-    b_txt = "\n".join(
-        f"• {r['title']}: {r['actual']} (ግምት {r['forecast']})" for r in rb[:3]
-    ) or "• የወጣ ውጤት ገና የለም"
-    q_txt = "\n".join(
-        f"• {r['title']}: {r['actual']} (ግምት {r['forecast']})" for r in rq[:3]
-    ) or "• የወጣ ውጤት ገና የለም"
-    return f"ሳምንታዊ ትንተና — {base}/{quote}\n\n{base} (ነጥብ {sb:+d})\n{b_txt}\n\n{quote} (ነጥብ {sq:+d})\n{q_txt}\n\nዝንባሌ: {lean}\n(ለመረጃ ብቻ)"
-
-
-def build_compare(c1: str, c2: str) -> str:
-    s1, r1 = cur_history(c1)
-    s2, r2 = cur_history(c2)
-    if not r1 and not r2:
-        return f"{c1} እና {c2}: የወጣ ውጤት ገና የለም።"
-    if s1 > s2:
-        verdict = f"{c1} ጠንካራ ይመስላል።"
-    elif s2 > s1:
-        verdict = f"{c2} ጠንካራ ይመስላል።"
-    else:
-        verdict = "ሁለቱም ተመጣጣኝ ናቸው።"
-    return f"{c1} ከ {c2}\n\n{c1}: ነጥብ {s1:+d}\n{c2}: ነጥብ {s2:+d}\n\nማጠቃለያ: {verdict}"
-
-
-def build_memory(days: int, label: str) -> str:
-    now = datetime.now(EAT)
-    end = now.replace(hour=0, minute=0, second=0, microsecond=0) if days == 1 else now
-    start = end - timedelta(days=days)
-    with db() as con:
-        rows = con.execute(
-            "SELECT * FROM events WHERE event_time >= %s AND event_time < %s AND (actual <> '' OR title ILIKE '%%speaks%%' OR title ILIKE '%%press conference%%') ORDER BY event_time DESC LIMIT 7",
-            (start, end),
-        ).fetchall()
-    return join_blocks(f"ያለፉ ውጤቶች ({label})", rows) if rows else f"በ{label} የወጣ ውጤት የለም።"
-
-
-@app.post("/webhook")
-async def webhook(req: Request):
-    data = await req.json()
-    if "message" in data:
-        chat_id = data["message"]["chat"]["id"]
-        with db() as con:
-            con.execute(
-                "INSERT INTO subscribers (chat_id) VALUES (%s) ON CONFLICT DO NOTHING",
-                (chat_id,),
-            )
-        await sync_calendar()
-        await fetch_news()
-        await tg_send(chat_id, "ዝግጁ ነኝ። ከታች ያለውን ምረጥ፦")
-        return {"ok": True}
-
-    if "callback_query" in data:
-        cq = data["callback_query"]
-        chat_id = cq["message"]["chat"]["id"]
-        msg_id = cq["message"]["message_id"]
-        act = cq["data"]
-        await sync_calendar()
-        await fetch_news()
-
-        if act == "home":
-            await tg_edit(chat_id, msg_id, "ዋና ምናሌ፦", menu())
-        elif act == "pairs":
-            await tg_edit(chat_id, msg_id, "Pair ምረጥ፦", pairs_menu("pair"))
-        elif act == "wk_menu":
-            await tg_edit(chat_id, msg_id, "ለሳምንታዊ ትንተና Pair ምረጥ፦", pairs_menu("wk"))
-        elif act == "idx_menu":
-            await tg_edit(chat_id, msg_id, "Index ወይም Stocks ምረጥ፦", idx_menu())
-        elif act == "cmp_menu":
-            await tg_edit(chat_id, msg_id, "የትኞቹን ታነጻጽራለህ?", cmp_menu())
-        elif act.startswith("pair:"):
-            await tg_edit(chat_id, msg_id, build_pair(act.split(":", 1)[1]), pairs_menu("pair"))
-        elif act.startswith("wk:"):
-            await tg_edit(chat_id, msg_id, build_weekly_pair(act.split(":", 1)[1]), pairs_menu("wk"))
-        elif act.startswith("idx:"):
-            await tg_edit(chat_id, msg_id, build_index(act.split(":", 1)[1]), idx_menu())
-        elif act.startswith("cmp:"):
-            _, c1, c2 = act.split(":")
-            await tg_edit(chat_id, msg_id, build_compare(c1, c2), cmp_menu())
-        elif act == "today":
-            await tg_edit(chat_id, msg_id, build_today())
-        elif act == "week":
-            await tg_edit(chat_id, msg_id, build_week())
-        elif act == "mem_y":
-            await tg_edit(chat_id, msg_id, build_memory(1, "ትናንት"))
+        sb, rb = cur_history(base)
+        diff = sb - sq
+        if diff > 0:
+            lean = f"{base} ስለበለጠ ወደ ላይ ሊያዘነብል ይችላል።"
+        elif diff < 0:
+            lean = f"{quote} ስለበለጠ ወደ ታች ሊያዘነብል ይችላል።"
         else:
-            await tg_edit(chat_id, msg_id, build_memory(7, "ሳምንት"))
-    return {"ok": True}
-
-
-@app.get("/tick")
-async def tick(secret: str = ""):
-    if secret != CRON_SECRET:
-        raise HTTPException(status_code=403, detail="bad secret")
-    released = await sync_calendar()
-    if not released:
-        return {"sent": 0}
-    with db() as con:
-        subs = [r["chat_id"] for r in con.execute("SELECT chat_id FROM subscribers").fetchall()]
-    for r in released:
-        msg = "🚨 ዋና ዜና ወጣ\n\n" + fmt_row(r)
-        for cid in subs:
-            await tg_send(cid, msg)
-    return {"sent": len(released) * len(subs)}
-
-
-@app.get("/")
-def health():
-    return {"status": "ok"}
-
