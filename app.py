@@ -4,13 +4,13 @@ import time
 from collections import defaultdict, deque
 
 import requests
-from flask import Flask, jsonify, request, send_from_directory
+from fastapi import Body, FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-app = Flask(__name__, static_folder=None)
+app = FastAPI()
 
 KEY = os.environ.get("GEMINI_API_KEY", "")
-# የሞዴል ስሞች ይቀየራሉ። Render ላይ GEMINI_MODELS ብለህ በኮማ ከፋፍለህ ማስተካከል ትችላለህ።
 MODELS = [m.strip() for m in os.environ.get(
     "GEMINI_MODELS", "gemini-3.8-flash,gemini-3.5-flash-lite").split(",") if m.strip()]
 HITS = defaultdict(deque)
@@ -29,23 +29,23 @@ def limited(ip, n=4, per=60):
 
 @app.get("/")
 def home():
-    return send_from_directory(HERE, "index.html")
+    return FileResponse(os.path.join(HERE, "index.html"))
 
 
 @app.get("/health")
 def health():
-    return "ok"
+    return PlainTextResponse("ok")
 
 
 @app.post("/api/ai")
-def ai():
-    ip = request.headers.get("X-Forwarded-For", "").split(",")[0].strip() or request.remote_addr
+def ai(request: Request, d: dict = Body(default={})):
+    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (
+        request.client.host if request.client else "x")
     if limited(ip):
-        return jsonify(error="rate"), 429
-    d = request.get_json(silent=True) or {}
+        return JSONResponse({"error": "rate"}, status_code=429)
     trades = d.get("trades")
     if not KEY or not isinstance(trades, list) or not trades or len(trades) > 60:
-        return jsonify(error="bad"), 400
+        return JSONResponse({"error": "bad"}, status_code=400)
     lang = "Amharic" if d.get("lang") == "am" else "English"
     prompt = (
         f"You are a trading-journal coach. Reply in {lang}. Using the stats and trades below, give: "
@@ -65,12 +65,7 @@ def ai():
                 parts = r.json()["candidates"][0]["content"]["parts"]
                 text = "".join(p.get("text", "") for p in parts).strip()
                 if text:
-                    return jsonify(text=text, model=m)
+                    return {"text": text, "model": m}
         except Exception:
             pass
-    # ሁሉም ሞዴሎች ካልሰሩ (ገደብ፣ ስህተት) ገጹ ራሱ ቀላል ግምገማ ያሳያል።
-    return jsonify(error="unavailable"), 503
-
-
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+    return JSONResponse({"error": "unavailable"}, status_code=503)
