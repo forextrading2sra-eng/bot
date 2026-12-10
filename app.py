@@ -280,11 +280,8 @@ async def ai_ask(req: Request):
         "Explain what the news is and what could happen. Do not give Buy or Sell advice.\n\n"
         f"Question: {q}"
     )
-          url = (
-        "https://"
-        + "https://googleapis.com"
-        + "/v1beta/models/"
-        + f"gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+             url = "https://" + "https://googleapis.com" + f"/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+
     )
 
     )
