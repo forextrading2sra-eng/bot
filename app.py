@@ -133,6 +133,15 @@ def maybe_update_rate(con, currency: str, title: str, impact: str, actual: str):
         (currency, bank, clean),
     )
 
+def pick_source(cur: str, title: str, speech: bool) -> str:
+    tl = title.lower()
+    if cur == "USD" and not speech:
+        if any(k in tl for k in ("cpi", "ppi", "payroll", "nfp", "unemployment", "jobless")):
+            return "https://" + "www.bls.gov" + "/newsroom/"
+        if any(k in tl for k in ("gdp", "pce", "personal income", "trade")):
+            return "https://" + "www.bea.gov" + "/news/current-releases"
+    return BANK_PAGE.get(cur, "")
+
 async def get_bank_headline(cur: str) -> str:
     url = BANK_RSS.get(cur)
     if not url:
@@ -240,7 +249,7 @@ async def board_api():
             "actual": r["actual"],
             "is_speech": sp,
             "headline": headline,
-            "source_url": BANK_PAGE.get(r["currency"], ""),
+            "source_url": pick_source(r["currency"], r["title"], sp),
         }
         out.append(item)
         if r["impact"] == "High" and r["actual"]:
@@ -250,30 +259,39 @@ async def board_api():
 async def ai_ask(req: Request):
     body = await req.json()
     q = (body.get("q") or "").strip()[:400]
-    lang = "en" if body.get("lang") == "en" else "am"
-    tail = (
-        "This is only a rough idea — not a guarantee."
-        if lang == "en"
-        else "ይህ ግምት ብቻ ነው — ትክክለኛ ነገር አይደለም።"
-    )
+    raw_lang = body.get("lang")
+    lang = raw_lang if raw_lang in ("am", "en", "ar") else "am"
+    tails = {
+        "am": "ይህ ግምት ብቻ ነው — ትክክለኛ ነገር አይደለም።",
+        "en": "This is only a rough idea — not a guarantee.",
+        "ar": "هذا تقدير تقريبي فقط — وليس أمراً مضموناً.",
+    }
+    tail = tails[lang]
     if not q:
         return {"text": tail}
     if not GEMINI_API_KEY:
-        fallback = (
-            "When data beats forecast, that currency often strengthens first; when it misses, it often weakens. Both directions can still spike."
-            if lang == "en"
-            else "ቁጥሩ ከሚጠበቀው በላይ ሲሆን ያ ገንዘብ ብዙ ጊዜ ሊጠነክር ይችላል፤ ሲያንስ ደግሞ ሊዳከም ይችላል። ዋጋ ግን በሁለቱም አቅጣጫ ሊዘል ይችላል።"
-        )
-        return {"text": f"{fallback}\n\n{tail}"}
+        fallbacks = {
+            "am": "ቁጥሩ ከሚጠበቀው በላይ ሲሆን ያ ገንዘብ ብዙ ጊዜ ሊጠነክር ይችላል፤ ሲያንስ ደግሞ ሊዳከም ይችላል። ዋጋ ግን በሁለቱም አቅጣጫ ሊዘል ይችላል።",
+            "en": "When data beats forecast, that currency often strengthens first; when it misses, it often weakens. Both directions can still spike.",
+            "ar": "عندما يأتي الرقم أعلى من المتوقع قد تقوى العملة أولاً، وعندما يأتي أقل قد تضعف. ومع ذلك قد يتحرك السعر في الاتجاهين.",
+        }
+        return {"text": f"{fallbacks[lang]}\n\n{tail}"}
 
-    lang_rule = "Answer in simple English" if lang == "en" else "በቀላል አማርኛ መልስ"
+    lang_rule = {
+        "am": "በቀላል አማርኛ መልስ",
+        "en": "Answer in simple English",
+        "ar": "أجب بعربية بسيطة",
+    }[lang]
     prompt = (
         f"{lang_rule} in 3 short lines for a beginner forex trader. "
         "Explain what the news is and what could happen. Do not give Buy or Sell advice.\n\n"
         f"Question: {q}"
     )
-    host = "https://googleapis.com"
-    url = f"https://{host}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    url = (
+        "https://"
+        + "https://googleapis.com"
+        + f"/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    )
     txt = ""
     try:
         async with httpx.AsyncClient(timeout=15) as client:
