@@ -67,7 +67,6 @@ RATE_EVENTS = {
 
 app = FastAPI()
 
-
 def db():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
 def init_db():
@@ -104,16 +103,13 @@ def init_db():
                 (cur, bank, rate),
             )
 
-
 @app.on_event("startup")
 def on_startup():
     init_db()
 
-
 def is_speech(title: str) -> bool:
     t = title.lower()
     return any(k in t for k in ("speaks", "speech", "press conference", "testifies", "remarks"))
-
 
 def maybe_update_rate(con, currency: str, title: str, impact: str, actual: str):
     if impact != "High" or not actual or "%" not in actual:
@@ -137,7 +133,6 @@ def maybe_update_rate(con, currency: str, title: str, impact: str, actual: str):
         (currency, bank, clean),
     )
 
-
 async def get_bank_headline(cur: str) -> str:
     url = BANK_RSS.get(cur)
     if not url:
@@ -159,7 +154,6 @@ async def get_bank_headline(cur: str) -> str:
         title = ""
     RSS_CACHE[cur] = (now, title)
     return title
-
 
 async def tg_send(chat_id: int, text: str, markup=None):
     body = {"chat_id": chat_id, "text": text[:4000]}
@@ -216,11 +210,9 @@ async def sync_calendar(force: bool = False) -> list[dict]:
                 con.execute("UPDATE events SET notified = TRUE WHERE id = %s", (row["id"],))
     return released
 
-
 @app.get("/board", response_class=HTMLResponse)
 def board_page():
     return HTML_PAGE
-
 
 @app.get("/api/board")
 async def board_api():
@@ -280,13 +272,8 @@ async def ai_ask(req: Request):
         "Explain what the news is and what could happen. Do not give Buy or Sell advice.\n\n"
         f"Question: {q}"
     )
-             url = "https://" + "https://googleapis.com" + f"/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-
-    )
-
-    )
-
-    )
+    host = "https://googleapis.com"
+    url = f"https://{host}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
     txt = ""
     try:
         async with httpx.AsyncClient(timeout=15) as client:
@@ -296,7 +283,6 @@ async def ai_ask(req: Request):
     except Exception:
         txt = ""
     return {"text": f"{txt}\n\n{tail}" if txt else tail}
-
 
 @app.post("/webhook")
 async def webhook(req: Request):
@@ -315,7 +301,6 @@ async def webhook(req: Request):
         kb.append([{"text": "Pain Zone Web ክፈት", "url": f"{WEB_URL}/board"}])
     if SUPPORT_BOT_USERNAME:
         kb.append([{"text": "Support Team", "url": "https://" + "t.me" + f"/{SUPPORT_BOT_USERNAME}"}])
-
     welcome = (
         "እንኳን ወደ Pain Zone በደህና መጡ።\n"
         "ገበያው ስሜት አይሰማውም — ቁጥሩን ሳታይ ዘለህ አትግባ።\n"
@@ -323,7 +308,6 @@ async def webhook(req: Request):
     )
     await tg_send(chat_id, welcome, {"inline_keyboard": kb} if kb else None)
     return {"ok": True}
-
 
 @app.get("/tick")
 async def tick(secret: str = ""):
@@ -348,7 +332,6 @@ async def tick(secret: str = ""):
         for cid in subs:
             await tg_send(cid, note)
     return {"warned": len(upcoming) * len(subs)}
-
 
 @app.get("/")
 def health():
