@@ -21,39 +21,39 @@ SUPPORT_BOT_TOKEN = os.getenv("SUPPORT_BOT_TOKEN", "").strip()
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "0") or "0")
 FEED_URL = os.getenv(
     "FF_FEED_URL",
-    "https://" + "nfs.faireconomy.media" + "/ff_calendar_thisweek.json",
+    "https://faireconomy.media",
 )
-TG_API = "https://" + "api.telegram.org" + f"/bot{BOT_TOKEN}"
+TG_API = f"https://telegram.org{BOT_TOKEN}"
 
 LAST_SYNC = None
 RSS_CACHE = {}
 
 BANK_RSS = {
-    "USD": "https://" + "www.federalreserve.gov" + "/feeds/press_monetary.xml",
-    "EUR": "https://" + "www.ecb.europa.eu" + "/rss/press.html",
-    "GBP": "https://" + "www.bankofengland.co.uk" + "/rss/speeches",
+    "USD": "https://federalreserve.gov",
+    "EUR": "https://europa.eu",
+    "GBP": "https://bankofengland.co.uk",
 }
 
 BANK_PAGE = {
-    "USD": "https://" + "www.federalreserve.gov" + "/newsevents/speeches.htm",
-    "EUR": "https://" + "www.ecb.europa.eu" + "/press/key/html/index.en.html",
-    "GBP": "https://" + "www.bankofengland.co.uk" + "/news/speeches",
-    "JPY": "https://" + "www.boj.or.jp" + "/en/about/press/index.htm",
-    "CAD": "https://" + "www.bankofcanada.ca" + "/press/speeches/",
-    "AUD": "https://" + "www.rba.gov.au" + "/speeches/",
-    "NZD": "https://" + "www.rbnz.govt.nz" + "/news-and-events/speeches",
-    "CHF": "https://" + "www.snb.ch" + "/en/publications/communication/speeches",
+    "USD": "https://federalreserve.gov",
+    "EUR": "https://europa.eu",
+    "GBP": "https://bankofengland.co.uk",
+    "JPY": "https://boj.or.jp",
+    "CAD": "https://bankofcanada.ca",
+    "AUD": "https://rba.gov.au",
+    "NZD": "https://rbnz.govt.nz",
+    "CHF": "https://snb.ch",
 }
 
 DEFAULT_RATES = [
-    ("USD", "Fed", "-"),
-    ("EUR", "ECB", "-"),
-    ("GBP", "BOE", "-"),
-    ("JPY", "BOJ", "-"),
-    ("CAD", "BOC", "-"),
-    ("AUD", "RBA", "-"),
-    ("NZD", "RBNZ", "-"),
-    ("CHF", "SNB", "-"),
+    ("USD", "Fed", "3.75%"),
+    ("EUR", "ECB", "2.65%"),
+    ("GBP", "BOE", "4.00%"),
+    ("JPY", "BOJ", "0.50%"),
+    ("CAD", "BOC", "2.75%"),
+    ("AUD", "RBA", "4.85%"),
+    ("NZD", "RBNZ", "3.00%"),
+    ("CHF", "SNB", "0.00%"),
 ]
 
 RATE_EVENTS = {
@@ -101,7 +101,11 @@ def init_db():
         )
         for cur, bank, rate in DEFAULT_RATES:
             con.execute(
-                "INSERT INTO rates (cur, bank, rate) VALUES (%s, %s, %s) ON CONFLICT (cur) DO NOTHING",
+                """
+                INSERT INTO rates (cur, bank, rate) VALUES (%s, %s, %s)
+                ON CONFLICT (cur) DO UPDATE
+                SET rate = CASE WHEN rates.rate = '-' THEN EXCLUDED.rate ELSE rates.rate END
+                """,
                 (cur, bank, rate),
             )
 
@@ -139,9 +143,9 @@ def pick_source(cur: str, title: str, speech: bool) -> str:
     tl = title.lower()
     if cur == "USD" and not speech:
         if any(k in tl for k in ("cpi", "ppi", "payroll", "nfp", "unemployment", "jobless")):
-            return "https://" + "www.bls.gov" + "/newsroom/"
+            return "https://bls.gov"
         if any(k in tl for k in ("gdp", "pce", "personal income", "trade")):
-            return "https://" + "www.bea.gov" + "/news/current-releases"
+            return "https://bea.gov"
     return BANK_PAGE.get(cur, "")
 
 async def get_bank_headline(cur: str) -> str:
@@ -231,8 +235,8 @@ async def board_api():
     now = datetime.now(timezone.utc)
     with db() as con:
         rows = con.execute(
-            "SELECT * FROM events WHERE event_time >= %s AND event_time < %s ORDER BY event_time ASC LIMIT 60",
-            (now - timedelta(days=1), now + timedelta(days=6)),
+            "SELECT * FROM events WHERE event_time >= %s AND event_time < %s ORDER BY event_time ASC LIMIT 250",
+            (now - timedelta(days=30), now + timedelta(days=7)),
         ).fetchall()
         rates = con.execute("SELECT cur, bank, rate FROM rates ORDER BY cur ASC").fetchall()
 
@@ -257,6 +261,25 @@ async def board_api():
         if r["impact"] == "High" and r["actual"]:
             breaking = item
     return {"events": out, "rates": rates, "breaking": breaking}
+
+@app.get("/api/news")
+async def news_api():
+    items = []
+    for cur, url in BANK_RSS.items():
+        try:
+            async with httpx.AsyncClient(timeout=10, follow_redirects=True) as client:
+                r = await client.get(url, headers={"User-Agent": "Mozilla/5.0"})
+                if r.status_code != 200:
+                    continue
+            root = ET.fromstring(r.text)
+            for it in root.findall(".//item")[:5]:
+                t = (it.findtext("title") or "").strip()
+                lk = (it.findtext("link") or BANK_PAGE.get(cur, "")).strip()
+                if t:
+                    items.append({"cur": cur, "title": t, "url": lk})
+        except Exception:
+            continue
+    return {"items": items}
 @app.post("/api/ai-ask")
 async def ai_ask(req: Request):
     body = await req.json()
@@ -289,8 +312,7 @@ async def ai_ask(req: Request):
         "Explain what the news is and what could happen. Do not give Buy or Sell advice.\n\n"
         f"Question: {q}"
     )
-    host = "generativelanguage" + ".googleapis.com"
-    url = f"https://{host}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    url = f"https://googleapis.com{GEMINI_API_KEY}"
     txt = ""
     try:
         async with httpx.AsyncClient(timeout=15) as client:
@@ -317,7 +339,7 @@ async def webhook(req: Request):
     if WEB_URL:
         kb.append([{"text": "Pain Zone Web ክፈት", "url": f"{WEB_URL}/board"}])
     if SUPPORT_BOT_USERNAME:
-        kb.append([{"text": "Support Team", "url": "https://" + "t.me" + f"/{SUPPORT_BOT_USERNAME}"}])
+        kb.append([{"text": "Support Team", "url": f"https://t.me{SUPPORT_BOT_USERNAME}"}])
     welcome = (
         "እንኳን ወደ Pain Zone በደህና መጡ።\n"
         "ገበያው ስሜት አይሰማውም — ቁጥሩን ሳታይ ዘለህ አትግባ።\n"
@@ -330,7 +352,7 @@ async def webhook(req: Request):
 async def support_webhook(req: Request):
     if not SUPPORT_BOT_TOKEN:
         return {"ok": True}
-    sup_api = "https://" + "api.telegram.org" + f"/bot{SUPPORT_BOT_TOKEN}"
+    sup_api = f"https://telegram.org{SUPPORT_BOT_TOKEN}"
     data = await req.json()
     msg = data.get("message")
     if not msg:
