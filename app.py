@@ -29,7 +29,12 @@ def limited(ip, n=4, per=60):
 
 @app.get("/")
 def home():
-    return FileResponse(os.path.join(HERE, "index.html"))
+    p = os.path.join(HERE, "index.html")
+    if os.path.exists(p):
+        return FileResponse(p)
+    return PlainTextResponse(
+        "index.html not found. Files here: " + ", ".join(sorted(os.listdir(HERE))),
+        status_code=404)
 
 
 @app.get("/health")
