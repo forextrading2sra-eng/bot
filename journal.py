@@ -223,7 +223,6 @@ class TradeIn(BaseModel):
     note: str = ""
     photo: str = ""
 
-
 def make_journal_router(db_fn):
     router = APIRouter()
 
