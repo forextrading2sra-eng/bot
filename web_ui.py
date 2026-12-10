@@ -1,4 +1,48 @@
 HTML_PAGE = r"""<!doctype html>
+<html lang="am">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pain Zone</title>
+<style>
+  body{margin:0;background:#0e1116;color:#e6edf3;font-family:system-ui,sans-serif}
+  .wrap{max-width:1140px;margin:0 auto;padding:14px}
+  .breaking{display:none;background:#3a1619;border:1px solid #d94848;padding:10px 12px;border-radius:8px;margin-bottom:12px}
+  .nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+  .top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px}
+  .left,.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  button,select,input,textarea{background:#1b222c;color:#e6edf3;border:1px solid #303947;padding:7px 10px;border-radius:8px;font-size:13px}
+  button{cursor:pointer}
+  button.on{background:#d94848;border-color:#d94848;font-weight:700}
+  button.ai{background:#238636;border-color:#2ea043;font-weight:700}
+  .flt{background:#161b22;border:1px solid #303947;border-radius:10px;padding:10px;margin-bottom:12px;display:none}
+  .flt.open{display:block}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+  .chip{padding:5px 9px;font-size:12px}
+  .chip.on{background:#1f6feb;border-color:#388bfd;font-weight:700}
+  .grid{display:grid;grid-template-columns:155px 1fr;gap:10px;align-items:start}
+  @media(max-width:420px){.grid{grid-template-columns:1fr}}
+  .side{display:flex;flex-direction:column;gap:10px}
+  .card{background:#161b22;border:1px solid #28313e;border-radius:10px;padding:10px;overflow-x:auto}
+  .sec{font-weight:700;font-size:12px;margin-bottom:6px}
+  .rng{display:flex;flex-direction:column;gap:5px}
+  .rng button{text-align:left;padding:6px 8px;font-size:12px}
+  .cb-row,.leg-row{display:flex;align-items:center;justify-content:space-between;padding:4px 0;border-bottom:1px solid #232b36;font-size:12px}
+  .cb-cur{color:#9fb0c3;font-weight:600}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:8px 6px;border-bottom:1px solid #232b36;text-align:left;vertical-align:top}
+  tr.day td{background:#1d2531;font-weight:700;font-size:12px;color:#c9d1d9}
+  .good{color:#3fb950}
+  .bad{color:#f85149}
+  .folder{background:#e3b341;color:#111;border:none;border-radius:6px;padding:4px 8px;font-weight:700}
+  .note{color:#9fb0c3;font-size:12px;margin-top:4px}
+  .modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);align-items:center;justify-content:center;padding:16px}
+  .modal .box{background:#161b22;border:1px solid #394659;border-radius:10px;max-width:520px;width:100%;padding:16px}
+  .ans{margin-top:10px;line-height:1.5;font-size:14px;white-space:pre-line}
+  textarea{width:100%;box-sizing:border-box;min-height:74px;margin-top:6px}
+  a{color:#79c0ff}
+</style>
+</head>
 <body>
 <div class="wrap">
   <div id="brk" class="breaking"></div>
