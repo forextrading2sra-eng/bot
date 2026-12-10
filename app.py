@@ -17,6 +17,8 @@ CRON_SECRET = os.environ["CRON_SECRET"]
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 WEB_URL = os.getenv("WEB_URL", "").rstrip("/")
 SUPPORT_BOT_USERNAME = os.getenv("SUPPORT_BOT_USERNAME", "").lstrip("@")
+SUPPORT_BOT_TOKEN = os.getenv("SUPPORT_BOT_TOKEN", "").strip()
+ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "0") or "0")
 FEED_URL = os.getenv(
     "FF_FEED_URL",
     "https://" + "nfs.faireconomy.media" + "/ff_calendar_thisweek.json",
@@ -287,11 +289,8 @@ async def ai_ask(req: Request):
         "Explain what the news is and what could happen. Do not give Buy or Sell advice.\n\n"
         f"Question: {q}"
     )
-    url = (
-        "https://"
-        + "https://googleapis.com"
-        + f"/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    )
+    host = "generativelanguage" + ".googleapis.com"
+    url = f"https://{host}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
     txt = ""
     try:
         async with httpx.AsyncClient(timeout=15) as client:
@@ -325,6 +324,48 @@ async def webhook(req: Request):
         "ከታች ያለውን Web ክፈትና ቀን፣ ሰዓት እና 3ቱን አምዶች እይ።"
     )
     await tg_send(chat_id, welcome, {"inline_keyboard": kb} if kb else None)
+    return {"ok": True}
+
+@app.post("/support-webhook")
+async def support_webhook(req: Request):
+    if not SUPPORT_BOT_TOKEN:
+        return {"ok": True}
+    sup_api = "https://" + "api.telegram.org" + f"/bot{SUPPORT_BOT_TOKEN}"
+    data = await req.json()
+    msg = data.get("message")
+    if not msg:
+        return {"ok": True}
+    cid = msg["chat"]["id"]
+    txt = (msg.get("text") or "").strip()
+    async with httpx.AsyncClient(timeout=15) as client:
+        if txt == "/start":
+            await client.post(
+                f"{sup_api}/sendMessage",
+                json={
+                    "chat_id": cid,
+                    "text": "Welcome to the Pain Zone Support Team. Write your message here.",
+                },
+            )
+            return {"ok": True}
+        if cid == ADMIN_CHAT_ID and msg.get("reply_to_message"):
+            src = msg["reply_to_message"].get("text") or ""
+            m = re.search(r"ID:(\d+)", src)
+            if m and txt:
+                await client.post(
+                    f"{sup_api}/sendMessage",
+                    json={"chat_id": int(m.group(1)), "text": txt},
+                )
+            return {"ok": True}
+        if ADMIN_CHAT_ID and txt:
+            user = msg.get("from", {}).get("username") or "user"
+            await client.post(
+                f"{sup_api}/sendMessage",
+                json={"chat_id": ADMIN_CHAT_ID, "text": f"ID:{cid} (@{user})\n{txt}"},
+            )
+            await client.post(
+                f"{sup_api}/sendMessage",
+                json={"chat_id": cid, "text": "Received. Our team will reply here."},
+            )
     return {"ok": True}
 
 @app.get("/tick")
