@@ -287,73 +287,85 @@ function openFolder(i){
   document.getElementById("m-body").innerHTML =
     (e.headline ? "<p><strong>" + e.headline + "</strong></p>" : "") +
     "<p><a href='" + e.source_url + "' target='_blank' rel='noopener'>" + L.open + "</a></p>";
-  document.getElementById("mod").style.display = "flex";
-}
-function openAi(){
-  const L = TXT[LANG];
-  document.getElementById("ai-title").textContent = L.aiTitle;
-  document.getElementById("ai-q").placeholder = L.aiPh;
-  document.getElementById("ai-send").textContent = L.send;
-  document.getElementById("ai-close").textContent = L.close;
-  document.getElementById("ai-mod").style.display = "flex";
-}
-async function askAi(){
-  const q = document.getElementById("ai-q").value.trim();
-  if(!q) return;
-  const L = TXT[LANG];
-  document.getElementById("ai-ans").textContent = L.loading;
-  try{
-    const r = await fetch("/api/ai-ask", {
-      method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({q: q, lang: LANG})
-    });
-    const d = await r.json();
-    document.getElementById("ai-ans").textContent = d.text;
-  }catch(_){
-    document.getElementById("ai-ans").textContent = L.empty;
+    document.getElementById("f-imp").innerHTML = IMPS.map(([v, ic]) =>
+    "<button class='chip " + (SEL_IMP.includes(v) ? "on" : "") + "' onclick=\"toggleImp('" + v + "')\">" + ic + " " + v + "</button>"
+  ).join("");
+  document.getElementById("f-cur").innerHTML = ORDER.map(c =>
+    "<button class='chip " + (SEL_CUR.includes(c) ? "on" : "") + "' onclick=\"toggleCur('" + c + "')\">" + (FLAGS[c] || "") + " " + c + "</button>"
+  ).join("");
+
+  document.getElementById("up-h").textContent = L.up;
+  document.getElementById("q").placeholder = L.search;
+  document.getElementById("r-today").textContent = L.today;
+  document.getElementById("r-yest").textContent = L.yest;
+  document.getElementById("r-week").textContent = L.week;
+  document.getElementById("r-today").className = RANGE === "today" ? "on" : "";
+  document.getElementById("r-yest").className = RANGE === "yesterday" ? "on" : "";
+  document.getElementById("r-week").className = RANGE === "week" ? "on" : "";
+  document.getElementById("leg-h").textContent = L.leg;
+  document.getElementById("leg-hi").textContent = L.hi;
+  document.getElementById("leg-md").textContent = L.md;
+  document.getElementById("leg-lo").textContent = L.lo;
+  document.getElementById("leg-ho").textContent = L.ho;
+  document.getElementById("rates-h").textContent = L.rates;
+  document.getElementById("h-time").textContent = clockNow();
+  document.getElementById("h-cur").textContent = L.cur;
+  document.getElementById("h-ev").textContent = L.ev;
+  document.getElementById("h-prev").textContent = L.prev;
+  document.getElementById("h-fore").textContent = L.fore;
+  document.getElementById("h-act").textContent = L.act;
+  document.getElementById("m-close").textContent = L.close;
+
+  const nextEv = DATA.events.find(e => new Date(e.utc_time).getTime() > Date.now());
+  document.getElementById("up-body").textContent = nextEv
+    ? nextEv.currency + " — " + nextEv.title + " (" + countdown(new Date(nextEv.utc_time).getTime()) + ")"
+    : L.empty;
+
+  const brk = document.getElementById("brk");
+  if(DATA.breaking){
+    brk.style.display = "block";
+    brk.innerHTML = "<strong>" + L.brk + "</strong> " + DATA.breaking.currency + " — " + DATA.breaking.title + " (" + DATA.breaking.actual + ")";
+  } else {
+    brk.style.display = "none";
   }
-}
-async function loadMarket(){
-  const pairs = [["EUR","USD"],["GBP","USD"],["USD","JPY"],["USD","CAD"],["AUD","USD"],["NZD","USD"]];
+  const byCur = Object.fromEntries(DATA.rates.map(r => [r.cur, r.rate]));
+  document.getElementById("rates").innerHTML = ORDER.map(c =>
+    "<div class='cb-row'><span>" + (FLAGS[c] || "") + " <strong>" + (byCur[c] || "-") + "</strong></span><span class='cb-cur'>" + c + "</span></div>"
+  ).join("");
+
+  const list = visible();
+  let lastDay = "", lastTime = "";
   const out = [];
-  for(const [a, b] of pairs){
-    try{
-      const r = await fetch("https://" + "api.frankfurter.app" + "/latest?from=" + a + "&to=" + b);
-      const d = await r.json();
-      out.push({pair: a + "/" + b, val: d.rates && d.rates[b] ? d.rates[b] : "-"});
-    }catch(_){
-      out.push({pair: a + "/" + b, val: "-"});
+  list.forEach((e, i) => {
+    const dk = dayKey(new Date(e.utc_time).getTime());
+    if(dk !== lastDay){
+      lastDay = dk;
+      lastTime = "";
+      out.push("<tr class='day'><td colspan='7'>" + dayLabel(e.utc_time) + "</td></tr>");
     }
-  }
-  QUOTES = out;
+    const tm = fmtTime(e.utc_time);
+    const showTm = tm === lastTime ? "" : tm;
+    lastTime = tm;
+    const btn = e.source_url ? "<button class='folder' onclick='openFolder(" + i + ")'>📁</button>" : "";
+    out.push(
+      "<tr><td>" + showTm + "</td><td>" + dotOf(e.impact) + " " + e.currency + "</td><td><strong>" + e.title + "</strong>" +
+      (e.headline ? "<div class='note'>" + e.headline + "</div>" : "") +
+      "</td><td>" + e.previous + "</td><td>" + e.forecast + "</td><td class='" + actClass(e) + "'><strong>" + (e.actual || "-") + "</strong></td><td>" + btn + "</td></tr>"
+    );
+  });
+  document.getElementById("rows").innerHTML = out.length ? out.join("") : "<tr><td colspan='7'>" + L.empty + "</td></tr>";
+}
+async function load(){
+  const r = await fetch("/api/board");
+  DATA = await r.json();
   draw();
 }
-function draw(){
-  const L = TXT[LANG];
-  document.documentElement.dir = LANG === "ar" ? "rtl" : "ltr";
-  document.getElementById("s-cal").textContent = L.secCal;
-  document.getElementById("s-cal").className = SEC === "cal" ? "on" : "";
-  document.getElementById("s-mkt").className = SEC === "market" ? "on" : "";
-  document.getElementById("s-for").className = SEC === "forums" ? "on" : "";
-  document.getElementById("s-trd").className = SEC === "trades" ? "on" : "";
-  document.getElementById("s-brk").className = SEC === "brokers" ? "on" : "";
-  document.getElementById("cal-view").style.display = SEC === "cal" ? "grid" : "none";
-  document.getElementById("mkt-view").style.display = SEC === "market" ? "block" : "none";
-  const isStub = ["forums","trades","brokers"].includes(SEC);
-  document.getElementById("stub-view").style.display = isStub ? "block" : "none";
-  document.getElementById("stub-view").textContent = L.stub;
-  document.getElementById("mkt-note").textContent = L.mktNote;
-  document.getElementById("m-price-h").textContent = L.price;
-  document.getElementById("mkt-rows").innerHTML = QUOTES.length
-    ? QUOTES.map(x => "<tr><td><strong>" + x.pair + "</strong></td><td>" + x.val + "</td></tr>").join("")
-    : "<tr><td colspan='2'>" + L.empty + "</td></tr>";
-
-  document.getElementById("t-cal").textContent = L.cal;
-  document.getElementById("t-sp").textContent = L.sp;
-  document.getElementById("t-cal").className = TAB === "calendar" ? "on" : "";
-  document.getElementById("t-sp").className = TAB === "speeches" ? "on" : "";
-  document.getElementById("lang-btn").textContent = L.next;
-  document.getElementById("flt-btn").textContent = L.flt;
-  document.getElementById("f-imp-h").textContent = L.fImp;
-  document.getElementById("f-cur-h").textContent = L.fCur;
-  document.getElementById("f-imp").innerHTML = IMPS.map(([v, ic]) =>
+fillTz();
+draw();
+load();
+setInterval(load, 60000);
+setInterval(() => { document.getElementById("h-time").textContent = clockNow(); }, 15000);
+</script>
+</body>
+</html>
+"""
