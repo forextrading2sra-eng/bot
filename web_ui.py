@@ -1,3 +1,4 @@
+HTML_PAGE = r"""<!doctype html>
 <body>
 <div class="wrap">
   <div id="brk" class="breaking"></div>
