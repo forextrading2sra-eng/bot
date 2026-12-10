@@ -1,48 +1,3 @@
-HTML_PAGE = """<!doctype html>
-<html lang="am">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pain Zone</title>
-<style>
-  body{margin:0;background:#0e1116;color:#e6edf3;font-family:system-ui,sans-serif}
-  .wrap{max-width:1140px;margin:0 auto;padding:14px}
-  .breaking{display:none;background:#3a1619;border:1px solid #d94848;padding:10px 12px;border-radius:8px;margin-bottom:12px}
-  .nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
-  .top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px}
-  .left,.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-  button,select,input,textarea{background:#1b222c;color:#e6edf3;border:1px solid #303947;padding:7px 10px;border-radius:8px;font-size:13px}
-  button{cursor:pointer}
-  button.on{background:#d94848;border-color:#d94848;font-weight:700}
-  button.ai{background:#238636;border-color:#2ea043;font-weight:700}
-  .flt{background:#161b22;border:1px solid #303947;border-radius:10px;padding:10px;margin-bottom:12px;display:none}
-  .flt.open{display:block}
-  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-  .chip{padding:5px 9px;font-size:12px}
-  .chip.on{background:#1f6feb;border-color:#388bfd;font-weight:700}
-  .grid{display:grid;grid-template-columns:205px 1fr;gap:12px;align-items:start}
-  @media(max-width:760px){.grid{grid-template-columns:1fr}}
-  .side{display:flex;flex-direction:column;gap:10px}
-  .card{background:#161b22;border:1px solid #28313e;border-radius:10px;padding:10px;overflow-x:auto}
-  .sec{font-weight:700;font-size:12px;margin-bottom:6px}
-  .rng{display:flex;flex-direction:column;gap:5px}
-  .rng button{text-align:left;padding:6px 8px;font-size:12px}
-  .cb-row,.leg-row{display:flex;align-items:center;justify-content:space-between;padding:4px 0;border-bottom:1px solid #232b36;font-size:12px}
-  .cb-cur{color:#9fb0c3;font-weight:600}
-  table{width:100%;border-collapse:collapse;font-size:13px}
-  th,td{padding:8px 6px;border-bottom:1px solid #232b36;text-align:left;vertical-align:top}
-  tr.day td{background:#1d2531;font-weight:700;font-size:12px;color:#c9d1d9}
-  .good{color:#3fb950}
-  .bad{color:#f85149}
-  .folder{background:#e3b341;color:#111;border:none;border-radius:6px;padding:4px 8px;font-weight:700}
-  .note{color:#9fb0c3;font-size:12px;margin-top:4px}
-  .modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);align-items:center;justify-content:center;padding:16px}
-  .modal .box{background:#161b22;border:1px solid #394659;border-radius:10px;max-width:520px;width:100%;padding:16px}
-  .ans{margin-top:10px;line-height:1.5;font-size:14px;white-space:pre-line}
-  textarea{width:100%;box-sizing:border-box;min-height:74px;margin-top:6px}
-  a{color:#79c0ff}
-</style>
-</head>
 <body>
 <div class="wrap">
   <div id="brk" class="breaking"></div>
@@ -287,11 +242,80 @@ function openFolder(i){
   document.getElementById("m-body").innerHTML =
     (e.headline ? "<p><strong>" + e.headline + "</strong></p>" : "") +
     "<p><a href='" + e.source_url + "' target='_blank' rel='noopener'>" + L.open + "</a></p>";
-    document.getElementById("f-imp").innerHTML = IMPS.map(([v, ic]) =>
-    "<button class='chip " + (SEL_IMP.includes(v) ? "on" : "") + "' onclick=\"toggleImp('" + v + "')\">" + ic + " " + v + "</button>"
+  document.getElementById("mod").style.display = "flex";
+}
+function openAi(){
+  const L = TXT[LANG];
+  document.getElementById("ai-title").textContent = L.aiTitle;
+  document.getElementById("ai-q").placeholder = L.aiPh;
+  document.getElementById("ai-send").textContent = L.send;
+  document.getElementById("ai-close").textContent = L.close;
+  document.getElementById("ai-mod").style.display = "flex";
+}
+async function askAi(){
+  const q = document.getElementById("ai-q").value.trim();
+  if(!q) return;
+  const L = TXT[LANG];
+  document.getElementById("ai-ans").textContent = L.loading;
+  try{
+    const r = await fetch("/api/ai-ask", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({q: q, lang: LANG})
+    });
+    const d = await r.json();
+    document.getElementById("ai-ans").textContent = d.text;
+  }catch(_){
+    document.getElementById("ai-ans").textContent = L.empty;
+  }
+}
+async function loadMarket(){
+  const pairs = [["EUR","USD"],["GBP","USD"],["USD","JPY"],["USD","CAD"],["AUD","USD"],["NZD","USD"]];
+  const out = [];
+  for(const [a, b] of pairs){
+    try{
+      const r = await fetch("https://" + "api.frankfurter.app" + "/latest?from=" + a + "&to=" + b);
+      const d = await r.json();
+      out.push({pair: a + "/" + b, val: d.rates && d.rates[b] ? d.rates[b] : "-"});
+    }catch(_){
+      out.push({pair: a + "/" + b, val: "-"});
+    }
+  }
+  QUOTES = out;
+  draw();
+}
+function draw(){
+  const L = TXT[LANG];
+  document.documentElement.dir = LANG === "ar" ? "rtl" : "ltr";
+  document.getElementById("s-cal").textContent = L.secCal;
+  document.getElementById("s-cal").className = SEC === "cal" ? "on" : "";
+  document.getElementById("s-mkt").className = SEC === "market" ? "on" : "";
+  document.getElementById("s-for").className = SEC === "forums" ? "on" : "";
+  document.getElementById("s-trd").className = SEC === "trades" ? "on" : "";
+  document.getElementById("s-brk").className = SEC === "brokers" ? "on" : "";
+  document.getElementById("cal-view").style.display = SEC === "cal" ? "grid" : "none";
+  document.getElementById("mkt-view").style.display = SEC === "market" ? "block" : "none";
+  const isStub = ["forums","trades","brokers"].includes(SEC);
+  document.getElementById("stub-view").style.display = isStub ? "block" : "none";
+  document.getElementById("stub-view").textContent = L.stub;
+  document.getElementById("mkt-note").textContent = L.mktNote;
+  document.getElementById("m-price-h").textContent = L.price;
+  document.getElementById("mkt-rows").innerHTML = QUOTES.length
+    ? QUOTES.map(x => "<tr><td><strong>" + x.pair + "</strong></td><td>" + x.val + "</td></tr>").join("")
+    : "<tr><td colspan='2'>" + L.empty + "</td></tr>";
+
+  document.getElementById("t-cal").textContent = L.cal;
+  document.getElementById("t-sp").textContent = L.sp;
+  document.getElementById("t-cal").className = TAB === "calendar" ? "on" : "";
+  document.getElementById("t-sp").className = TAB === "speeches" ? "on" : "";
+  document.getElementById("lang-btn").textContent = L.next;
+  document.getElementById("flt-btn").textContent = L.flt;
+  document.getElementById("f-imp-h").textContent = L.fImp;
+  document.getElementById("f-cur-h").textContent = L.fCur;
+  document.getElementById("f-imp").innerHTML = IMPS.map(([v, ic]) =>
+    '<button class="chip ' + (SEL_IMP.includes(v) ? 'on' : '') + '" onclick="toggleImp(\'' + v + '\')">' + ic + ' ' + v + '</button>'
   ).join("");
   document.getElementById("f-cur").innerHTML = ORDER.map(c =>
-    "<button class='chip " + (SEL_CUR.includes(c) ? "on" : "") + "' onclick=\"toggleCur('" + c + "')\">" + (FLAGS[c] || "") + " " + c + "</button>"
+    '<button class="chip ' + (SEL_CUR.includes(c) ? 'on' : '') + '" onclick="toggleCur(\'' + c + '\')">' + (FLAGS[c] || '') + ' ' + c + '</button>'
   ).join("");
 
   document.getElementById("up-h").textContent = L.up;
