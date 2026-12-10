@@ -27,7 +27,7 @@ HTML_PAGE = r"""<!doctype html>
   .sec{font-weight:700;font-size:12px;margin-bottom:6px}
   .rng{display:flex;flex-direction:column;gap:5px}
   .rng button{text-align:left;padding:6px 8px;font-size:12px}
-  .cb-row,.leg-row{display:flex;align-items:center;justify-content:space-between;padding:4px 0;border-bottom:1px solid #232b36;font-size:12px}
+  .cb-row,.leg-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid #232b36;font-size:12px}
   .cb-cur{color:#9fb0c3;font-weight:600}
   table{width:100%;border-collapse:collapse;font-size:13px}
   th,td{padding:8px 6px;border-bottom:1px solid #232b36;text-align:left;vertical-align:top}
@@ -48,6 +48,7 @@ HTML_PAGE = r"""<!doctype html>
   <div id="brk" class="breaking"></div>
   <div class="nav">
     <button id="s-cal" class="on" onclick="setSec('cal')"></button>
+    <button id="s-nws" onclick="setSec('news')">News</button>
     <button id="s-mkt" onclick="setSec('market')">Market</button>
     <button id="s-for" onclick="setSec('forums')">Forums</button>
     <button id="s-trd" onclick="setSec('trades')">Trades</button>
@@ -76,12 +77,17 @@ HTML_PAGE = r"""<!doctype html>
 
   <div id="stub-view" class="card" style="display:none;padding:24px;text-align:center"></div>
 
+  <div id="news-view" class="card" style="display:none">
+    <div id="news-list"></div>
+  </div>
+
   <div id="mkt-view" class="card" style="display:none">
     <div id="mkt-note" class="note" style="margin-bottom:8px"></div>
     <table>
       <thead><tr><th>Pair</th><th id="m-price-h"></th></tr></thead>
       <tbody id="mkt-rows"></tbody>
     </table>
+    <div id="tv-box" style="margin-top:12px"></div>
   </div>
 
   <div id="cal-view" class="grid">
@@ -164,7 +170,7 @@ const TXT = {
     cur: "ገንዘብ", ev: "ዜና", prev: "ያለፈው", fore: "የሚጠበቀው", act: "የሆነው",
     brk: "ዋና ዜና:", empty: "ምንም የለም", close: "ዝጋ", open: "ምንጩን ክፈት", next: "EN",
     stub: "ለጊዜው ባዶ ነው", price: "ዋጋ",
-    mktNote: "የማጣቀሻ ዋጋ ብቻ — የሰከንድ ቀጥታ ዋጋ አይደለም።",
+    mktNote: "የማጣቀሻ ዋጋ ብቻ — ጥንድ ሲነኩ Chart ይከፈታል።",
     aiTitle: "ስለ ዜና ጠይቅ", aiPh: "ምሳሌ: የEUR ዜና ከተጠበቀው በላይ ቢወጣ ምን ይፈጠራል?",
     send: "ላክ", loading: "እየመለሰ ነው..."
   },
@@ -176,7 +182,7 @@ const TXT = {
     cur: "Currency", ev: "Event", prev: "Previous", fore: "Forecast", act: "Actual",
     brk: "Breaking:", empty: "No items", close: "Close", open: "Open official source", next: "عربي",
     stub: "Empty for now", price: "Price",
-    mktNote: "Reference quotes only — not tick-by-tick live pricing.",
+    mktNote: "Reference quotes only — click a pair for its chart.",
     aiTitle: "Ask about news", aiPh: "Example: What if EUR news beats forecast?",
     send: "Send", loading: "Thinking..."
   },
@@ -188,7 +194,7 @@ const TXT = {
     cur: "العملة", ev: "الخبر", prev: "السابق", fore: "المتوقع", act: "الفعلي",
     brk: "عاجل:", empty: "لا توجد بيانات", close: "إغلاق", open: "فتح المصدر الرسمي", next: "አማ",
     stub: "فارغ حالياً", price: "السعر",
-    mktNote: "أسعار مرجعية فقط وليست لحظية بالثانية.",
+    mktNote: "أسعار مرجعية فقط — اضغط على الزوج لعرض الرسم البياني.",
     aiTitle: "اسأل عن الأخبار", aiPh: "مثال: ماذا يحدث إذا جاء خبر اليورو أعلى من المتوقع؟",
     send: "إرسال", loading: "جارٍ الرد..."
   }
@@ -202,6 +208,7 @@ let SEL_IMP = JSON.parse(localStorage.getItem("pz_imp") || '["High","Medium","Lo
 let SEL_CUR = JSON.parse(localStorage.getItem("pz_cur") || JSON.stringify(ORDER));
 let DATA = {events: [], rates: [], breaking: null};
 let QUOTES = [];
+let NEWS_ITEMS = [];
 
 function labelOff(n){ return n === 0 ? "UTC" : "UTC" + (n > 0 ? "+" + n : n); }
 function fillTz(){
@@ -244,7 +251,12 @@ function dotOf(imp){
   if(imp === "Low") return "🟡";
   return "⚪";
 }
-function setSec(s){ SEC = s; if(s === "market") loadMarket(); draw(); }
+function setSec(s){
+  SEC = s;
+  if(s === "market") loadMarket();
+  if(s === "news") loadNews();
+  draw();
+}
 function setTab(t){ TAB = t; draw(); }
 function setRange(r){ RANGE = r; draw(); }
 function setQuery(v){ Q = v.trim().toLowerCase(); draw(); }
@@ -313,16 +325,37 @@ async function askAi(){
     document.getElementById("ai-ans").textContent = L.empty;
   }
 }
+function openChart(sym){
+  const tvHost = "s.tradingview" + ".com";
+  document.getElementById("tv-box").innerHTML =
+    '<iframe style="width:100%;height:340px;border:0;border-radius:8px" src="https://' +
+    tvHost + '/widgetembed/?symbol=' + encodeURIComponent(sym) +
+    '&interval=60&theme=dark"></iframe>';
+}
+async function loadNews(){
+  try{
+    const r = await fetch("/api/news");
+    const d = await r.json();
+    NEWS_ITEMS = d.items || [];
+  }catch(_){
+    NEWS_ITEMS = [];
+  }
+  draw();
+}
 async function loadMarket(){
-  const pairs = [["EUR","USD"],["GBP","USD"],["USD","JPY"],["USD","CAD"],["AUD","USD"],["NZD","USD"]];
-  const out = [];
-  for(const [a, b] of pairs){
+  const pairs = [
+    ["EUR","USD","FX:EURUSD"], ["GBP","USD","FX:GBPUSD"],
+    ["USD","JPY","FX:USDJPY"], ["USD","CAD","FX:USDCAD"],
+    ["AUD","USD","FX:AUDUSD"], ["NZD","USD","FX:NZDUSD"]
+  ];
+  const out = [{pair: "XAU/USD", val: "Chart", sym: "OANDA:XAUUSD"}];
+  for(const [a, b, sym] of pairs){
     try{
       const r = await fetch("https://" + "api.frankfurter.app" + "/latest?from=" + a + "&to=" + b);
       const d = await r.json();
-      out.push({pair: a + "/" + b, val: d.rates && d.rates[b] ? d.rates[b] : "-"});
+      out.push({pair: a + "/" + b, val: d.rates && d.rates[b] ? d.rates[b] : "-", sym});
     }catch(_){
-      out.push({pair: a + "/" + b, val: "-"});
+      out.push({pair: a + "/" + b, val: "-", sym});
     }
   }
   QUOTES = out;
@@ -333,19 +366,24 @@ function draw(){
   document.documentElement.dir = LANG === "ar" ? "rtl" : "ltr";
   document.getElementById("s-cal").textContent = L.secCal;
   document.getElementById("s-cal").className = SEC === "cal" ? "on" : "";
+  document.getElementById("s-nws").className = SEC === "news" ? "on" : "";
   document.getElementById("s-mkt").className = SEC === "market" ? "on" : "";
   document.getElementById("s-for").className = SEC === "forums" ? "on" : "";
   document.getElementById("s-trd").className = SEC === "trades" ? "on" : "";
   document.getElementById("s-brk").className = SEC === "brokers" ? "on" : "";
   document.getElementById("cal-view").style.display = SEC === "cal" ? "grid" : "none";
+  document.getElementById("news-view").style.display = SEC === "news" ? "block" : "none";
   document.getElementById("mkt-view").style.display = SEC === "market" ? "block" : "none";
   const isStub = ["forums","trades","brokers"].includes(SEC);
   document.getElementById("stub-view").style.display = isStub ? "block" : "none";
   document.getElementById("stub-view").textContent = L.stub;
+  document.getElementById("news-list").innerHTML = NEWS_ITEMS.length
+    ? NEWS_ITEMS.map(n => '<div class="cb-row"><span><strong>' + n.cur + '</strong> — ' + n.title + '</span><a href="' + n.url + '" target="_blank" rel="noopener">↗</a></div>').join("")
+    : L.empty;
   document.getElementById("mkt-note").textContent = L.mktNote;
   document.getElementById("m-price-h").textContent = L.price;
   document.getElementById("mkt-rows").innerHTML = QUOTES.length
-    ? QUOTES.map(x => "<tr><td><strong>" + x.pair + "</strong></td><td>" + x.val + "</td></tr>").join("")
+    ? QUOTES.map(x => '<tr style="cursor:pointer" onclick="openChart(\'' + x.sym + '\')"><td><strong>' + x.pair + '</strong></td><td>' + x.val + '</td></tr>').join("")
     : "<tr><td colspan='2'>" + L.empty + "</td></tr>";
 
   document.getElementById("t-cal").textContent = L.cal;
