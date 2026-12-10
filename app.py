@@ -23,6 +23,7 @@ FEED_URL = os.getenv(
 )
 TG_API = "https://" + "api.telegram.org" + f"/bot{BOT_TOKEN}"
 
+
 LAST_SYNC = None
 RSS_CACHE = {}
 
@@ -280,11 +281,13 @@ async def ai_ask(req: Request):
         "Explain what the news is and what could happen. Do not give Buy or Sell advice.\n\n"
         f"Question: {q}"
     )
-    url = (
+       url = (
         "https://"
         + "https://googleapis.com"
         + "/v1beta/models/"
         + f"gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    )
+
     )
     txt = ""
     try:
@@ -313,7 +316,8 @@ async def webhook(req: Request):
     if WEB_URL:
         kb.append([{"text": "Pain Zone Web ክፈት", "url": f"{WEB_URL}/board"}])
     if SUPPORT_BOT_USERNAME:
-        kb.append([{"text": "Support Team", "url": "https://" + "t.me" + f"/{SUPPORT_BOT_USERNAME}"}])
+             kb.append([{"text": "Support Team", "url": "https://" + "t.me" + f"/{SUPPORT_BOT_USERNAME}"}])
+  
     welcome = (
         "እንኳን ወደ Pain Zone በደህና መጡ።\n"
         "ገበያው ስሜት አይሰማውም — ቁጥሩን ሳታይ ዘለህ አትግባ።\n"
