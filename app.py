@@ -21,28 +21,28 @@ SUPPORT_BOT_TOKEN = os.getenv("SUPPORT_BOT_TOKEN", "").strip()
 ADMIN_CHAT_ID = int(os.getenv("ADMIN_CHAT_ID", "0") or "0")
 FEED_URL = os.getenv(
     "FF_FEED_URL",
-    "https://faireconomy.media",
+    "https://" + "nfs.faireconomy.media" + "/ff_calendar_thisweek.json",
 )
-TG_API = f"https://telegram.org{BOT_TOKEN}"
+TG_API = "https://" + "api.telegram.org" + f"/bot{BOT_TOKEN}"
 
 LAST_SYNC = None
 RSS_CACHE = {}
 
 BANK_RSS = {
-    "USD": "https://federalreserve.gov",
-    "EUR": "https://europa.eu",
-    "GBP": "https://bankofengland.co.uk",
+    "USD": "https://" + "www.federalreserve.gov" + "/feeds/press_monetary.xml",
+    "EUR": "https://" + "www.ecb.europa.eu" + "/rss/press.html",
+    "GBP": "https://" + "www.bankofengland.co.uk" + "/rss/speeches",
 }
 
 BANK_PAGE = {
-    "USD": "https://federalreserve.gov",
-    "EUR": "https://europa.eu",
-    "GBP": "https://bankofengland.co.uk",
-    "JPY": "https://boj.or.jp",
-    "CAD": "https://bankofcanada.ca",
-    "AUD": "https://rba.gov.au",
-    "NZD": "https://rbnz.govt.nz",
-    "CHF": "https://snb.ch",
+    "USD": "https://" + "www.federalreserve.gov" + "/newsevents/speeches.htm",
+    "EUR": "https://" + "www.ecb.europa.eu" + "/press/key/html/index.en.html",
+    "GBP": "https://" + "www.bankofengland.co.uk" + "/news/speeches",
+    "JPY": "https://" + "www.boj.or.jp" + "/en/about/press/index.htm",
+    "CAD": "https://" + "www.bankofcanada.ca" + "/press/speeches/",
+    "AUD": "https://" + "www.rba.gov.au" + "/speeches/",
+    "NZD": "https://" + "www.rbnz.govt.nz" + "/news-and-events/speeches",
+    "CHF": "https://" + "www.snb.ch" + "/en/publications/communication/speeches",
 }
 
 DEFAULT_RATES = [
@@ -69,8 +69,11 @@ RATE_EVENTS = {
 
 app = FastAPI()
 
+
 def db():
     return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+
 def init_db():
     with db() as con:
         con.execute(
@@ -109,13 +112,16 @@ def init_db():
                 (cur, bank, rate),
             )
 
+
 @app.on_event("startup")
 def on_startup():
     init_db()
 
+
 def is_speech(title: str) -> bool:
     t = title.lower()
     return any(k in t for k in ("speaks", "speech", "press conference", "testifies", "remarks"))
+
 
 def maybe_update_rate(con, currency: str, title: str, impact: str, actual: str):
     if impact != "High" or not actual or "%" not in actual:
@@ -139,14 +145,16 @@ def maybe_update_rate(con, currency: str, title: str, impact: str, actual: str):
         (currency, bank, clean),
     )
 
+
 def pick_source(cur: str, title: str, speech: bool) -> str:
     tl = title.lower()
     if cur == "USD" and not speech:
         if any(k in tl for k in ("cpi", "ppi", "payroll", "nfp", "unemployment", "jobless")):
-            return "https://bls.gov"
+            return "https://" + "www.bls.gov" + "/newsroom/"
         if any(k in tl for k in ("gdp", "pce", "personal income", "trade")):
-            return "https://bea.gov"
+            return "https://" + "www.bea.gov" + "/news/current-releases"
     return BANK_PAGE.get(cur, "")
+
 
 async def get_bank_headline(cur: str) -> str:
     url = BANK_RSS.get(cur)
@@ -170,12 +178,15 @@ async def get_bank_headline(cur: str) -> str:
     RSS_CACHE[cur] = (now, title)
     return title
 
+
 async def tg_send(chat_id: int, text: str, markup=None):
     body = {"chat_id": chat_id, "text": text[:4000]}
     if markup:
         body["reply_markup"] = markup
     async with httpx.AsyncClient(timeout=15) as client:
         await client.post(f"{TG_API}/sendMessage", json=body)
+
+
 async def sync_calendar(force: bool = False) -> list[dict]:
     global LAST_SYNC
     now = datetime.now(timezone.utc)
@@ -217,7 +228,7 @@ async def sync_calendar(force: bool = False) -> list[dict]:
                     actual = CASE WHEN EXCLUDED.actual <> '' THEN EXCLUDED.actual ELSE events.actual END
                 RETURNING id, title, currency, impact, event_time, forecast, previous, actual, notified
                 """,
-                (eid, title, currency, impact, dt, forecast, previous, actual),
+                           (eid, title, currency, impact, dt, forecast, previous, actual),
             ).fetchone()
             maybe_update_rate(con, currency, title, impact, row["actual"])
             if row["actual"] and not row["notified"] and row["impact"] == "High":
@@ -225,9 +236,11 @@ async def sync_calendar(force: bool = False) -> list[dict]:
                 con.execute("UPDATE events SET notified = TRUE WHERE id = %s", (row["id"],))
     return released
 
+
 @app.get("/board", response_class=HTMLResponse)
 def board_page():
     return HTML_PAGE
+
 
 @app.get("/api/board")
 async def board_api():
@@ -262,6 +275,7 @@ async def board_api():
             breaking = item
     return {"events": out, "rates": rates, "breaking": breaking}
 
+
 @app.get("/api/news")
 async def news_api():
     items = []
@@ -280,6 +294,8 @@ async def news_api():
         except Exception:
             continue
     return {"items": items}
+
+
 @app.post("/api/ai-ask")
 async def ai_ask(req: Request):
     body = await req.json()
@@ -312,7 +328,8 @@ async def ai_ask(req: Request):
         "Explain what the news is and what could happen. Do not give Buy or Sell advice.\n\n"
         f"Question: {q}"
     )
-    url = f"https://googleapis.com{GEMINI_API_KEY}"
+    host = "generativelanguage" + ".googleapis.com"
+    url = f"https://{host}/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
     txt = ""
     try:
         async with httpx.AsyncClient(timeout=15) as client:
@@ -322,6 +339,7 @@ async def ai_ask(req: Request):
     except Exception:
         txt = ""
     return {"text": f"{txt}\n\n{tail}" if txt else tail}
+
 
 @app.post("/webhook")
 async def webhook(req: Request):
@@ -339,7 +357,7 @@ async def webhook(req: Request):
     if WEB_URL:
         kb.append([{"text": "Pain Zone Web ክፈት", "url": f"{WEB_URL}/board"}])
     if SUPPORT_BOT_USERNAME:
-        kb.append([{"text": "Support Team", "url": f"https://t.me{SUPPORT_BOT_USERNAME}"}])
+        kb.append([{"text": "Support Team", "url": "https://" + "t.me" + f"/{SUPPORT_BOT_USERNAME}"}])
     welcome = (
         "እንኳን ወደ Pain Zone በደህና መጡ።\n"
         "ገበያው ስሜት አይሰማውም — ቁጥሩን ሳታይ ዘለህ አትግባ።\n"
@@ -348,11 +366,12 @@ async def webhook(req: Request):
     await tg_send(chat_id, welcome, {"inline_keyboard": kb} if kb else None)
     return {"ok": True}
 
+
 @app.post("/support-webhook")
 async def support_webhook(req: Request):
     if not SUPPORT_BOT_TOKEN:
         return {"ok": True}
-    sup_api = f"https://telegram.org{SUPPORT_BOT_TOKEN}"
+    sup_api = "https://" + "api.telegram.org" + f"/bot{SUPPORT_BOT_TOKEN}"
     data = await req.json()
     msg = data.get("message")
     if not msg:
@@ -390,6 +409,7 @@ async def support_webhook(req: Request):
             )
     return {"ok": True}
 
+
 @app.get("/tick")
 async def tick(secret: str = ""):
     if secret != CRON_SECRET:
@@ -414,6 +434,8 @@ async def tick(secret: str = ""):
             await tg_send(cid, note)
     return {"warned": len(upcoming) * len(subs)}
 
+
 @app.get("/")
 def health():
     return {"status": "ok"}
+ 
